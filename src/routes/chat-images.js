@@ -11,7 +11,7 @@ const { chatRoomFor, registerUpload, getRoom } = require('../sync');
 const router = express.Router();
 
 const uploadLimiter = rateLimit({
-  windowMs: 60 * 1000, max: 8, standardHeaders: true, legacyHeaders: false,
+  windowMs: 60 * 1000, limit: 8, standardHeaders: true, legacyHeaders: false,
   message: { error: 'Too many images at once — wait a minute.' },
 });
 

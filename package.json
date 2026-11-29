@@ -11,16 +11,16 @@
     "release": "bash scripts/release.sh"
   },
   "dependencies": {
-    "axios": "^1.6.2",
-    "dotenv": "^16.3.1",
-    "express": "^4.22.3",
-    "express-rate-limit": "^7.0.0",
+    "axios": "^1.21.1",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
     "express-session": "^1.17.3",
-    "helmet": "^7.0.0",
+    "helmet": "^8.3.0",
     "obscenity": "0.4.6",
     "session-file-store": "^1.5.0",
-    "sharp": "0.35.5",
-    "socket.io": "^4.6.2"
+    "sharp": "0.35.6",
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "nodemon": "^3.0.2"

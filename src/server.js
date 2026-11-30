@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
 // Prefix every console log/warn/error with an ISO timestamp
 ['log', 'warn', 'error'].forEach(level => {
@@ -147,7 +147,7 @@ function requireAdmin(req, res, next) {
 // Rate limit auth endpoints — prevents PIN enumeration and brute-force
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 30,
+  limit: 30,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' }
@@ -157,7 +157,7 @@ const authLimiter = rateLimit({
 // /auth limit above in a couple of minutes, so it gets its own (a code lasts ~15 min; 5 s polling is 180 calls).
 const deviceStatusLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  limit: 300,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' }
@@ -173,7 +173,7 @@ app.use('/api/recent', requirePlexAuth, recentRouter);
 // The segment limiter is registered first so it runs before the stream router.
 const segmentLimiter = rateLimit({
   windowMs: 60 * 1000,        // 1 minute
-  max: 600,                   // 600 segment requests per minute per IP (~10/s)
+  limit: 600,                   // 600 segment requests per minute per IP (~10/s)
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many stream requests' }
@@ -189,7 +189,7 @@ app.get('/api/config', (req, res) => res.json({ enabledRoomTypes, gifs: gifs.ena
 app.use('/api/chat', requireAuth, require('./routes/chat-images'));
 
 // GIF search for the chat picker (guests too). The Giphy key never leaves the server; see gifs.js.
-const gifLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false });
+const gifLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
 app.get('/api/gifs', requireAuth, gifLimiter, async (req, res) => {
   if (!gifs.enabled()) return res.status(404).json({ error: 'GIFs are not set up on this server' });
   try {

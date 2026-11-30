@@ -488,7 +488,7 @@ router.get('/live/:roomId/:segment', (req, res) => {
 
 // ── General Plex proxy (HLS/DASH segments & sub-manifests) ──────
 async function handleProxy(req, res, plexBaseUrl, plexToken, proxyPrefix) {
-  const target = resolveProxyUrl(plexBaseUrl, req.params[0]);
+  const target = resolveProxyUrl(plexBaseUrl, req.params.splat.join('/'));
   if (!target) return res.status(403).send('Forbidden');
   const plexPath = target.pathname;
 
@@ -544,8 +544,8 @@ async function handleProxy(req, res, plexBaseUrl, plexToken, proxyPrefix) {
   }
 }
 
-router.get('/proxy/*',      (req, res) => handleProxy(req, res, PLEX_URL,        PLEX_TOKEN,        '/api/stream/proxy'));
-router.get('/proxy-live/*', (req, res) => handleProxy(req, res, LIVETV_PLEX_URL, LIVETV_PLEX_TOKEN, '/api/stream/proxy-live'));
+router.get('/proxy/*splat',      (req, res) => handleProxy(req, res, PLEX_URL,        PLEX_TOKEN,        '/api/stream/proxy'));
+router.get('/proxy-live/*splat', (req, res) => handleProxy(req, res, LIVETV_PLEX_URL, LIVETV_PLEX_TOKEN, '/api/stream/proxy-live'));
 
 // ── Thumbnail proxy ────────────────────────────────────────
 router.get('/thumb/:ratingKey', async (req, res) => {

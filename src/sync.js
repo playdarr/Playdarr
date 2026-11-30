@@ -423,6 +423,7 @@ settings.onChange(['maxLiveTvRooms', 'splitMax'], () => {
 // Force resync (host): pause everyone at the host's position, then resume them together after a short countdown.
 const RESYNC_SECONDS = 2;
 const RESYNC_COOLDOWN_MS = 10_000;   // so it can't be spammed (each one pauses the room)
+const LIVE_SEEK_HOLD_MS = 1500;   // Live TV: after the server owner seeks, the host's older position reports are ignored this long
 
 // Live TV: how long must pass between pauses (rapid play/pause thrashes the recording and breaks the stream).
 // LIVETV_PAUSE_COOLDOWN_SEC, default 10, 0 = off. Read on use so the admin Settings page applies it immediately.
@@ -774,7 +775,7 @@ function setupSync(io, enabledRoomTypes) {
       // Only while playing and the report is fresh — a paused host stops reporting,
       // and its stale time must not drag the room position backwards.
       if (room.playing && hostViewer?.reportedTime != null && hostViewer.reportedAt != null
-          && Date.now() - hostViewer.reportedAt < 3000) {
+          && Date.now() - hostViewer.reportedAt < 3000 && hostViewer.reportedAt > (room.liveSeekHoldUntil || 0)) {
         room.position   = hostViewer.reportedTime;
         room.lastUpdate = hostViewer.reportedAt;
       }
@@ -806,6 +807,9 @@ function setupSync(io, enabledRoomTypes) {
 
     const isAdmin = !!user.isAdmin && !user.isGuest;
     if (isAdmin) socket.join('admins');
+    // Host controls: the room's host, and the server owner in any room they're in (alongside the host, who keeps the
+    // seat). The host's *player* role (Live TV clock, episode advance, retune) stays with room.hostSocketId.
+    const hosts = room => !!room && (socket.id === room.hostSocketId || (isAdmin && room.viewers.has(socket.id)));
     socket.emit('room-list', roomListFor(isAdmin));
 
     // ── Admin: close any room (server owner only) ──────────
@@ -943,7 +947,8 @@ function setupSync(io, enabledRoomTypes) {
       });
       socketToRoom.set(socket.id, room);
 
-      socket.emit('room-state', { ...room.state(), isHost, isAdmin, inviteToken: isHost ? room.inviteToken : null });
+      const hostControls = isHost || isAdmin;
+      socket.emit('room-state', { ...room.state(), isHost, hostControls, isAdmin, inviteToken: hostControls ? room.inviteToken : null });
       socket.emit('chat-history', room.chatHistory);
       if (room.mutedIds?.has(String(user.id))) socket.emit('chat-muted', { muted: true });
       room.broadcastViewers(io);
@@ -967,11 +972,11 @@ function setupSync(io, enabledRoomTypes) {
     // (who may be a guest in an always-on room) can't inject a title or point the room at another file.
     socket.on('select-movie', async ({ movieKey } = {}) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       const picked = {};
       try { await preloadRoom(picked, { kind: 'movie', ratingKey: movieKey }); }
       catch (err) { return socket.emit('error-msg', 'Could not load that movie from Plex'); }
-      if (room.hostSocketId !== socket.id) return;   // host changed while Plex answered
+      if (!hosts(room)) return;   // host changed while Plex answered
       applyMovie(io, room, picked.movieKey, picked.movieTitle, picked.partId);
     });
 
@@ -979,7 +984,7 @@ function setupSync(io, enabledRoomTypes) {
     // The host controls it (filters, start, reveal, cancel, and playing the winner); everyone swipes.
     socket.on('vote-start', async (filters) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (room.roomType !== 'movie') return socket.emit('error-msg', 'Voting is for movie rooms');
       try {
         const { candidates, matched, filters: clean } = await voting.drawDeck(filters);
@@ -1006,13 +1011,13 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('vote-reveal', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room?.vote || room.vote.status !== 'voting' || room.hostSocketId !== socket.id) return;
+      if (!room?.vote || room.vote.status !== 'voting' || !hosts(room)) return;
       room.broadcast(io, 'vote-result', { id: room.vote.id, ...voting.finalize(room.vote) });
     });
 
     socket.on('vote-cancel', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room?.vote || room.hostSocketId !== socket.id) return;
+      if (!room?.vote || !hosts(room)) return;
       room.vote = null;
       room.broadcast(io, 'vote-closed', { reason: 'cancelled' });
     });
@@ -1020,7 +1025,7 @@ function setupSync(io, enabledRoomTypes) {
     // Play one of the deck's movies — normally the winner, but the host may pick a runner-up
     socket.on('vote-play', ({ ratingKey } = {}) => {
       const room = socketToRoom.get(socket.id);
-      if (!room?.vote || room.vote.status !== 'done' || room.hostSocketId !== socket.id) return;
+      if (!room?.vote || room.vote.status !== 'done' || !hosts(room)) return;
       const pick = voting.findCandidate(room.vote, String(ratingKey));
       if (!pick) return;
       room.vote = null;
@@ -1032,7 +1037,7 @@ function setupSync(io, enabledRoomTypes) {
     // Only the episode key is taken from the browser; show, title, part and the episode list come from Plex.
     socket.on('select-show', async ({ episodeRatingKey } = {}) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (room.roomType !== 'tv') return;
       const picked = {};
       try {
@@ -1041,7 +1046,7 @@ function setupSync(io, enabledRoomTypes) {
         console.error('[Room] select-show error:', err.message);
         return socket.emit('error-msg', 'Failed to load episode list');
       }
-      if (room.hostSocketId !== socket.id) return;
+      if (!hosts(room)) return;
       clearRoomManifest(room.id);
       Object.assign(room, picked);   // tvShowKey/Title, tvEpisodeList/Index, movieKey, movieTitle, partId
       room.playing    = false;
@@ -1055,7 +1060,7 @@ function setupSync(io, enabledRoomTypes) {
     // ── Episode ended — advance to next (host only, TV rooms) ──
     socket.on('episode-ended', async () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || room.hostSocketId !== socket.id) return;   // the host's player only, or co-hosts would skip twice
       if (room.roomType !== 'tv' || !room.tvEpisodeList.length) return;
 
       const nextIndex = room.tvEpisodeIndex + 1;
@@ -1091,7 +1096,7 @@ function setupSync(io, enabledRoomTypes) {
     // ── Set YouTube video (host only, YouTube rooms) ───────
     socket.on('set-youtube', async ({ youtubeUrl }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (room.roomType !== 'youtube') return;
       const videoId = extractYoutubeId(youtubeUrl || '');
       if (!videoId) return;
@@ -1108,14 +1113,14 @@ function setupSync(io, enabledRoomTypes) {
     // Live TV runs through Plex's DVR, so a browser-supplied one could point the tune at any Plex path.)
     socket.on('select-livetv-channel', async ({ channel, channelId }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || socket.id !== room.hostSocketId || room.roomType !== 'livetv') return;
+      if (!room || !hosts(room) || room.roomType !== 'livetv') return;
       let ch;
       try {
         const { channels } = await require('./livetv-manager').getGuide();
         ch = channels.find(c => c.number === String(channel)) || (channelId != null && channels.find(c => c.channelId === String(channelId)));
       } catch { return socket.emit('error-msg', 'The channel guide is unavailable right now'); }
       if (!ch) return socket.emit('error-msg', 'Unknown channel');
-      if (room.hostSocketId !== socket.id) return;   // host changed while the guide loaded
+      if (!hosts(room)) return;   // host changed while the guide loaded
       const err = await tuneRoomChannel(io, room, { channel: ch.number, channelTitle: ch.title, channelId: ch.channelId });
       if (err) socket.emit('error-msg', err);
     });
@@ -1126,7 +1131,7 @@ function setupSync(io, enabledRoomTypes) {
     // the guide server-side, so the browser can't make us tune something that isn't there.
     socket.on('livetv-set-slot', async ({ slot, channel }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || socket.id !== room.hostSocketId || room.roomType !== 'livetv') return;
+      if (!room || !hosts(room) || room.roomType !== 'livetv') return;
       const list = currentChannelList(room);
       if (!Number.isInteger(slot) || slot < 0 || slot > list.length) return;
       if (slot >= liveSplitMax()) return socket.emit('error-msg', splitLimitMessage());
@@ -1145,7 +1150,7 @@ function setupSync(io, enabledRoomTypes) {
     // instead of once per tile. Channels are looked up in the guide like everywhere else.
     socket.on('livetv-set-channels', async ({ channels, layout }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || socket.id !== room.hostSocketId || room.roomType !== 'livetv') return;
+      if (!room || !hosts(room) || room.roomType !== 'livetv') return;
       if (!Array.isArray(channels) || !channels.length || channels.length > SPLIT_MAX * 2) return;
       const wanted = [...new Set(channels.map(String))];
       if (wanted.length > liveSplitMax()) return socket.emit('error-msg', splitLimitMessage());
@@ -1154,7 +1159,7 @@ function setupSync(io, enabledRoomTypes) {
       catch { return socket.emit('error-msg', 'The channel guide is unavailable right now'); }
       const list = wanted.map(n => guide.find(c => c.number === n));
       if (list.some(c => !c)) return socket.emit('error-msg', 'Unknown channel');
-      if (room.hostSocketId !== socket.id) return;   // host changed while the guide loaded
+      if (!hosts(room)) return;   // host changed while the guide loaded
       const pick = typeof layout === 'string' ? layout : undefined;
       const now = room.liveTvChannels.map(c => c.channel);
       const sameChannels = now.length === list.length && list.every((c, i) => c.number === now[i]);
@@ -1167,7 +1172,7 @@ function setupSync(io, enabledRoomTypes) {
     // them; the recording itself is kept, so rewind still reaches back before the change.
     socket.on('livetv-set-layout', async ({ layout }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || socket.id !== room.hostSocketId || room.roomType !== 'livetv') return;
+      if (!room || !hosts(room) || room.roomType !== 'livetv') return;
       const list = currentChannelList(room);
       if (list.length < 2 || !splitLayouts(list.length).includes(layout) || layout === roomLayout(room)) return;
       const err = await tuneRoomChannels(io, room, list, { layout });
@@ -1177,7 +1182,7 @@ function setupSync(io, enabledRoomTypes) {
     // Make tile `slot` the main (first) channel: the large one in every layout but the grid.
     socket.on('livetv-set-main', async ({ slot }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || socket.id !== room.hostSocketId || room.roomType !== 'livetv') return;
+      if (!room || !hosts(room) || room.roomType !== 'livetv') return;
       const list = currentChannelList(room);
       if (list.length < 2 || !Number.isInteger(slot) || slot < 1 || slot >= list.length) return;
       list.unshift(...list.splice(slot, 1));
@@ -1187,7 +1192,7 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('livetv-remove-slot', async ({ slot }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || socket.id !== room.hostSocketId || room.roomType !== 'livetv') return;
+      if (!room || !hosts(room) || room.roomType !== 'livetv') return;
       const list = currentChannelList(room);
       if (list.length < 2 || !Number.isInteger(slot) || slot < 0 || slot >= list.length) return;
       list.splice(slot, 1);
@@ -1200,14 +1205,14 @@ function setupSync(io, enabledRoomTypes) {
     // The DVR ratingKey has expired; we need to re-tune to get a fresh one.
     socket.on('retune-livetv', async () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || socket.id !== room.hostSocketId || room.roomType !== 'livetv') return;
+      if (!room || room.hostSocketId !== socket.id || room.roomType !== 'livetv') return;   // the host's player only
       if (!room.liveTvChannelId) return;
       await doRetune(room, io);
     });
 
-    // ── Playback (anyone in room, unless locked; Live TV: the host only) ───────────
+    // ── Playback (anyone in room, unless locked; Live TV: the host and the server owner) ───────────
     // The page never sends these from a Live TV guest, but the rule has to hold for a hand-made client too.
-    const mayControl = room => socket.id === room.hostSocketId || (room.roomType !== 'livetv' && !room.settings.playbackLocked);
+    const mayControl = room => hosts(room) || (room.roomType !== 'livetv' && !room.settings.playbackLocked);
 
     socket.on('play', ({ position }) => {
       const room = socketToRoom.get(socket.id);
@@ -1259,6 +1264,13 @@ function setupSync(io, enabledRoomTypes) {
       if (validPosition(position) == null) return;
       room.position = position; room.lastUpdate = Date.now();
       room.broadcastState(io);
+      // Live TV: the host's player is the room clock and doesn't chase, so a seek by the server owner is handed to it
+      // (otherwise the host's next position report would pull the room straight back).
+      // Its reports from before it jumped are ignored for a moment so they can't drag the room back.
+      if (room.roomType === 'livetv' && room.hostSocketId && room.hostSocketId !== socket.id) {
+        room.liveSeekHoldUntil = Date.now() + LIVE_SEEK_HOLD_MS;
+        io.to(room.hostSocketId).emit('live-seek', { position });
+      }
     });
 
     // ── Chat ───────────────────────────────────────────────
@@ -1373,7 +1385,7 @@ function setupSync(io, enabledRoomTypes) {
       const room = socketToRoom.get(socket.id);
       const target = room?.viewers.get(targetSocketId);
       if (!room || !target || targetSocketId === socket.id || target.isAdmin) return;
-      if (!isAdmin && room.hostSocketId !== socket.id) return;
+      if (!isAdmin && !hosts(room)) return;
       const id = String(target.id);
       if (muted) (room.mutedIds || (room.mutedIds = new Set())).add(id);
       else room.mutedIds?.delete(id);
@@ -1398,7 +1410,7 @@ function setupSync(io, enabledRoomTypes) {
     // ── Room settings (host only) ──────────────────────────
     socket.on('update-settings', (s) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (typeof s.playbackLocked  === 'boolean') room.settings.playbackLocked  = s.playbackLocked;
       if (typeof s.reactionsEnabled === 'boolean') room.settings.reactionsEnabled = s.reactionsEnabled;
       room.broadcast(io, 'room-settings', room.settings);
@@ -1408,7 +1420,7 @@ function setupSync(io, enabledRoomTypes) {
     // The server owner can never be kicked, and a non-host admin can't kick the host (close the room instead).
     socket.on('kick-viewer', ({ targetSocketId }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || (room.hostSocketId !== socket.id && !isAdmin)) return;
+      if (!room || (!hosts(room) && !isAdmin)) return;
       if (!room.viewers.has(targetSocketId)) return;
       if (targetSocketId === socket.id) return;
       if (room.viewers.get(targetSocketId).isAdmin) return;
@@ -1440,7 +1452,7 @@ function setupSync(io, enabledRoomTypes) {
     // Parks everyone at the host's current position (paused), then resumes them together after RESYNC_SECONDS.
     socket.on('force-resync', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (!room.movieKey && !room.youtubeVideoId) return socket.emit('resync-denied', { reason: 'nothing-playing' });
       if (room.countdownTimer || room.intermissionTimer || room.resyncTimer) return socket.emit('resync-denied', { reason: 'busy' });
       const wait = (room.lastResyncAt || 0) + RESYNC_COOLDOWN_MS - Date.now();
@@ -1472,7 +1484,7 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('start-countdown', ({ seconds } = {}) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (room.countdownTimer) { clearTimeout(room.countdownTimer); room.countdownTimer = null; }
 
       const SECONDS = (Number.isInteger(seconds) && seconds >= 1 && seconds <= 99) ? seconds : 10;
@@ -1490,7 +1502,7 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('cancel-countdown', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (room.countdownTimer) { clearTimeout(room.countdownTimer); room.countdownTimer = null; }
       room.broadcast(io, 'countdown-cancelled');
     });
@@ -1498,7 +1510,7 @@ function setupSync(io, enabledRoomTypes) {
     // ── Intermission (host only) ───────────────────────────
     socket.on('start-intermission', ({ minutes } = {}) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
 
       const MINS     = (Number.isInteger(minutes) && minutes >= 1 && minutes <= 120) ? minutes : 10;
       const DURATION = MINS * 60 * 1000;
@@ -1531,7 +1543,7 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('cancel-intermission', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
+      if (!room || !hosts(room)) return;
       if (!room.intermissionTimer) return;
       clearTimeout(room.intermissionTimer);
       room.intermissionTimer  = null;
@@ -1543,10 +1555,11 @@ function setupSync(io, enabledRoomTypes) {
     // ── Transfer host ──────────────────────────────────────
     socket.on('transfer-host', ({ targetSocketId }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || room.hostSocketId !== socket.id) return;
-      if (!room.viewers.has(targetSocketId)) return;
+      if (!room || !hosts(room)) return;
+      if (!room.viewers.has(targetSocketId) || targetSocketId === room.hostSocketId) return;
 
-      const oldHostViewer = room.viewers.get(socket.id);
+      const oldHostSid    = room.hostSocketId;   // the server owner may hand over someone else's seat
+      const oldHostViewer = room.viewers.get(oldHostSid);
       const newHostViewer = room.viewers.get(targetSocketId);
 
       if (oldHostViewer) oldHostViewer.isHost = false;
@@ -1560,12 +1573,12 @@ function setupSync(io, enabledRoomTypes) {
 
       if (room.closeTimer) { clearTimeout(room.closeTimer); room.closeTimer = null; }
 
-      io.to(socket.id).emit('lost-host');
+      if (oldHostSid) io.to(oldHostSid).emit('lost-host');
       io.to(targetSocketId).emit('became-host', { inviteToken: room.inviteToken });
 
       room.broadcastViewers(io);
       broadcastRoomList(io);
-      console.log(`[Room] Host transferred from "${user.name}" to "${newHostViewer.name}" in "${room.name}"`);
+      console.log(`[Room] Host transferred from "${oldHostViewer?.name || '?'}" to "${newHostViewer.name}" in "${room.name}"${oldHostSid !== socket.id ? ` by ${user.name}` : ''}`);
     });
 
     // ── Position report (for drift display) ───────────────

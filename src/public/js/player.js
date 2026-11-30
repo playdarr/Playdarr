@@ -18,7 +18,8 @@ let currentKey          = null;
 let currentLiveTvChannel = null; // channel number/id — stable across retune (unlike movieKey/ratingKey)
 let activeLiveTvChannel = null;  // channel number for guide highlighting
 let hlsInstance      = null;
-let isHost           = false;
+let isHost           = false;   // has the host controls: the room's host, or the server owner in any room
+let isRoomHost       = false;   // holds the host seat: the Live TV clock, episode auto-advance and retunes come from this player
 let isAdmin          = false;   // Plex server owner: can kick anyone and close the room
 let roomType         = 'movie';
 let roomSettings     = { playbackLocked: false, reactionsEnabled: true };
@@ -100,7 +101,8 @@ function applyRoomSettings(settings) {
 }
 
 socket.on('room-state', (state) => {
-  isHost = state.isHost;
+  isRoomHost = !!state.isHost;
+  isHost = state.hostControls ?? isRoomHost;
   if (video.playbackRate !== 1) video.playbackRate = 1;   // a (re)join starts from normal speed
   isAdmin = !!state.isAdmin;
   const closeBtn = document.getElementById('admin-close-room-btn');
@@ -554,7 +556,7 @@ function loadLiveTvRelay(targetAbs, shouldPlay) {
       console.error('[LiveTV] HLS fatal error:', data.type, data.details);
       if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hlsInstance.recoverMediaError(); return; }
       // Tell the server to retune — it will restart the relay and emit livetv-reload
-      if (isHost) socket.emit('retune-livetv');
+      if (isRoomHost) socket.emit('retune-livetv');
     });
   } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
     // Native HLS (Safari): no PROGRAM-DATE-TIME access, so the DVR timeline is unavailable;
@@ -597,7 +599,7 @@ let liveCorrecting = false;
 let liveRateAt = -1e9;
 setInterval(() => {
   if (roomType !== 'livetv') return;
-  if (isHost) { liveCorrecting = false; resetPlaybackRate('host does not chase anyone'); return; }
+  if (isRoomHost) { liveCorrecting = false; resetPlaybackRate('host does not chase anyone'); return; }
   if (!liveState || !liveState.playing || video.paused) { liveCorrecting = false; resetPlaybackRate('paused'); return; }
   if (isSyncing || video.readyState < 3) { liveCorrecting = false; resetPlaybackRate(isSyncing ? 'syncing' : 'buffering'); return; }
   const target = liveTarget(), pos = liveAbs();
@@ -1047,7 +1049,7 @@ video.addEventListener('playing', () => socket.emit('buffering-state', { bufferi
 
 // ── TV: auto-advance to next episode when current ends ─────
 video.addEventListener('ended', () => {
-  if (roomType === 'tv' && isHost) {
+  if (roomType === 'tv' && isRoomHost) {
     socket.emit('episode-ended');
   }
 });
@@ -1316,7 +1318,7 @@ socket.on('viewers', (viewers) => {
 });
 
 socket.on('became-host', ({ inviteToken }) => {
-  isHost = true;
+  isHost = isRoomHost = true;
   resetPlaybackRate('became host');
   setHostUI(true, inviteToken);
   renderViewers(lastViewers);
@@ -1328,10 +1330,20 @@ socket.on('became-host', ({ inviteToken }) => {
 });
 
 socket.on('lost-host', () => {
-  isHost = false;
+  isRoomHost = false;
+  isHost = isAdmin;   // the server owner keeps the host controls in every room
   resetPlaybackRate('lost host');
-  setHostUI(false);
+  setHostUI(isHost);
   renderViewers(lastViewers);
+});
+
+// Live TV: the server owner (not holding the seat) moved the room. The host's player is the room clock and never
+// chases, so it jumps there itself; its next position report then carries the room on from the new spot.
+socket.on('live-seek', ({ position } = {}) => {
+  if (roomType !== 'livetv' || !isRoomHost || typeof position !== 'number' || !isFinite(position)) return;
+  isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
+  liveSeekAbs(position);
+  releaseSyncLock();
 });
 
 // ── Playback → server ──────────────────────────────────────

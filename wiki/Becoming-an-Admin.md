@@ -14,7 +14,7 @@ The flag is stored **in the server-side session**, never in anything the browser
 
 - An **admin** badge by your name and an **Admin** button in the lobby.
 - The [Admin Panel](Admin-Panel) at `/admin`.
-- In any room you've joined: kick buttons on every viewer (even when you're not the host) and a *Close room (admin)* button.
+- In any room you've joined: **all the host's controls**, alongside the host (who keeps the 👑): choose or change what's playing, start a vote, play/pause/seek (Live TV too), resync, countdown and intermission, room settings, the invite link, and *Host* to hand the seat to someone else. Plus kick buttons on every viewer and a *Close room (admin)* button.
 - In the lobby: a viewer list with Kick buttons and *Close room* on every room card, and *Cancel* on every scheduled night.
 
 Details of what you can and can't do to others are in [Moderation](Moderation).

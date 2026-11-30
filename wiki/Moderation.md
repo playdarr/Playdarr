@@ -7,6 +7,7 @@ How to keep rooms friendly. As the owner you can act from the **lobby**, from **
 | I want to… | Do this |
 |---|---|
 | Remove a disruptive viewer | *Kick* them (lobby room card, in-room viewer list, or ✕ on their chip in Admin). They're also **blocked from rejoining that room** |
+| Take over a room's playback | Just join it: in every room you have the host's controls (change the title or channel, pause, seek, resync, lock playback, …) without taking the host's seat. *Host* on a viewer hands them the seat |
 | Shut a room down | *Close room* (lobby card, in-room button, or Admin). Everyone is sent back to the lobby |
 | Fix an inappropriate name | *Rename* them (hover the in-room viewer list, or Admin → **People**), or *Reset nickname* |
 | Quieten someone being a jerk | *Mute* them (hover the viewer list). They can still watch but can't chat until you *Unmute* them or the room closes |

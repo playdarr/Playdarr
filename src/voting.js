@@ -183,4 +183,4 @@ function finalize(vote) {
 /** The candidate (with its partId) for a ratingKey in this vote. */
 const findCandidate = (vote, ratingKey) => vote?.candidates.find(c => c.ratingKey === ratingKey) || null;
 
-module.exports = { facets, drawDeck, create, publicState, cast, progress, finalize, findCandidate, MIN_DECK };
+module.exports = { facets, drawDeck, cleanFilters, matches, create, publicState, cast, progress, finalize, findCandidate, MIN_DECK };

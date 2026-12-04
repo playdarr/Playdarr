@@ -8,6 +8,7 @@
 
 const fs   = require('fs');
 const path = require('path');
+const { writeJsonAtomic } = require('./jsonStore');
 
 const dataPath = process.env.DATA_PATH || '/data';
 const FILE     = path.join(dataPath, 'users.json');
@@ -18,8 +19,7 @@ let saveTimer = null;
 function persistNow() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   try {
-    fs.mkdirSync(dataPath, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(Array.from(users.values()), null, 2), { encoding: 'utf8', mode: 0o600 });
+    writeJsonAtomic(FILE, Array.from(users.values()));
   } catch (err) {
     console.error('[Users] Failed to write users.json:', err.message);
   }
@@ -76,12 +76,12 @@ function setNickname(id, nickname) {
   return u;
 }
 
-// Flush any batched lastSeen updates when Docker stops the container
-for (const sig of ['SIGTERM', 'SIGINT']) {
-  process.once(sig, () => { if (saveTimer) persistNow(); process.exit(0); });
+/** Flush any batched lastSeen updates (called by server.js on shutdown). */
+function flush() {
+  if (saveTimer) persistNow();
 }
 
 /** Everyone, most recently seen first. */
 const list = () => Array.from(users.values()).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
 
-module.exports = { touch, get, setNickname, list };
+module.exports = { touch, get, setNickname, list, flush };

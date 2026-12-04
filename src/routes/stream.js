@@ -44,7 +44,7 @@ setInterval(() => {
       activeSessions.delete(key);
     }
   }
-}, 30 * 60 * 1000); // run every 30 minutes
+}, 30 * 60 * 1000).unref(); // run every 30 minutes
 
 // For live TV, keepalive is handled by the LiveRelay in live-relay.js.
 // This function covers non-live sessions (movies, TV shows) — it sends
@@ -375,6 +375,7 @@ const GUEST_PROXY_PATH = /^\/video\/:\/transcode\/universal\/session\/([^/]+)\//
  */
 function resolveProxyUrl(plexBaseUrl, rawPath) {
   try {
+    if (typeof rawPath !== 'string' || rawPath.includes('\\')) return null;
     const base   = new URL(plexBaseUrl);
     const target = new URL(plexBaseUrl.replace(/\/+$/, '') + '/' + rawPath);
     if (target.origin !== base.origin) return null;
@@ -525,13 +526,25 @@ async function handleProxy(req, res, plexBaseUrl, plexToken, proxyPrefix) {
       // Buffer, rewrite internal URLs, send
       const baseDir = plexPath.substring(0, plexPath.lastIndexOf('/') + 1);
       const chunks = [];
+      req.on('close', () => { if (!res.writableEnded) response.data.destroy(); });
       response.data.on('data', c => chunks.push(c));
+      response.data.on('error', err => {
+        console.error(`[Proxy] stream error for ${plexPath.substring(0, 80)}:`, err.message);
+        if (!res.headersSent) res.status(502).send('Proxy error');
+        else res.end();
+      });
       response.data.on('end', () => {
+        if (res.writableEnded) return;
         const text = Buffer.concat(chunks).toString('utf8');
         res.send(rewriteM3u8(text, baseDir, proxyPrefix));
       });
     } else {
       // Stream directly (TS segments, etc.)
+      response.data.on('error', err => {
+        console.error(`[Proxy] segment stream error for ${plexPath.substring(0, 80)}:`, err.message);
+        if (!res.headersSent) res.status(502).send('Proxy error');
+        else res.end();
+      });
       response.data.pipe(res);
       req.on('close', () => response.data.destroy());
     }
@@ -571,10 +584,12 @@ router.get('/thumb/:ratingKey', async (req, res) => {
 
     res.setHeader('Content-Type', imgRes.headers['content-type'] || 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
+    imgRes.data.on('error', () => { if (!res.headersSent) res.status(502).end(); else res.end(); });
+    req.on('close', () => imgRes.data.destroy());
     imgRes.data.pipe(res);
   } catch {
     res.status(404).send('Thumbnail not found');
   }
 });
 
-module.exports = { router, clearRoomManifest, prewarmManifest };
+module.exports = { router, clearRoomManifest, prewarmManifest, resolveProxyUrl };

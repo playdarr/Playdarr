@@ -16,13 +16,10 @@ let nowPlayingCache     = null;
 let nowPlayingFetchedAt = 0;
 let nowPlayingExpiresAt = 0;   // when the first on-air program ends — the list is stale after that
 
-// Simple flags to prevent concurrent fetches
-// Use Promises instead of boolean flags to avoid TOCTOU race conditions.
-// This ensures only one fetch runs and concurrent callers await the same promise.
+// In-flight fetch promises so concurrent callers coalesce onto a single Plex request
 let fetchDvrPromise = null;
 let fetchChannelsPromise = null;
 let fetchNowPlayingPromise = null;
-const MAX_WAIT_ATTEMPTS = 20; // Max retries before giving up (20 * 500ms = 10s)
 
 function buildHeaders() {
   const headers = { Accept: 'application/json' };
@@ -31,35 +28,18 @@ function buildHeaders() {
 }
 
 async function fetchDvrInfo(headers) {
-  if (cachedEpgId && cachedDvrKey) return; // Already have it
-
-  // If already fetching, await the existing promise instead of starting another fetch
-  if (fetchDvrPromise) {
-    let attempts = 0;
-    while (fetchDvrPromise && attempts < MAX_WAIT_ATTEMPTS) {
-      await new Promise(r => setTimeout(r, 500));
-      attempts++;
-    }
-    if (cachedEpgId && cachedDvrKey) return; // Check again after waiting
-    // If still no data after waiting, proceed to try fetching ourselves
+  if (cachedEpgId && cachedDvrKey) return;
+  if (!fetchDvrPromise) {
+    fetchDvrPromise = (async () => {
+      const { data } = await axios.get(`${PLEX_HOST}/livetv/dvrs`, { headers, timeout: 10000 });
+      const dvr = data?.MediaContainer?.Dvr?.[0];
+      if (!dvr) throw new Error('No DVR found');
+      cachedEpgId  = dvr.epgIdentifier;
+      cachedDvrKey = dvr.key;
+      return { cachedEpgId, cachedDvrKey };
+    })().finally(() => { fetchDvrPromise = null; });
   }
-
-  // Create the fetch promise and store it immediately to prevent races
-  const doFetch = async () => {
-    const { data } = await axios.get(`${PLEX_HOST}/livetv/dvrs`, { headers, timeout: 10000 });
-    const dvr = data?.MediaContainer?.Dvr?.[0];
-    if (!dvr) throw new Error('No DVR found');
-    cachedEpgId  = dvr.epgIdentifier;
-    cachedDvrKey = dvr.key;
-    return { cachedEpgId, cachedDvrKey };
-  };
-
-  fetchDvrPromise = doFetch();
-  try {
-    await fetchDvrPromise;
-  } finally {
-    fetchDvrPromise = null;
-  }
+  await fetchDvrPromise;
 }
 
 async function fetchChannels(headers) {
@@ -170,73 +150,40 @@ async function getGuide() {
   const now     = Date.now();
   const headers = buildHeaders();
 
-  // Channels cache with promise-based lock to prevent duplicate fetches
+  // Channels cache with promise coalescing to prevent duplicate fetches
   if (!channelsCache || now - channelsFetchedAt >= GUIDE_TTL_MS) {
-    // If already fetching, await the existing promise instead of starting another fetch
-    if (fetchChannelsPromise) {
-      let attempts = 0;
-      while (fetchChannelsPromise && attempts < MAX_WAIT_ATTEMPTS) {
-        await new Promise(r => setTimeout(r, 500));
-        attempts++;
-      }
-      // Check cache again after waiting - may have been populated by another request
-      if (channelsCache && now - channelsFetchedAt < GUIDE_TTL_MS) {
-        return formatChannelResponse();
-      }
-      // If still stale after waiting, proceed to try fetching ourselves
+    if (!fetchChannelsPromise) {
+      fetchChannelsPromise = (async () => {
+        const channels = await fetchChannels(headers);
+        channelsCache     = channels;
+        channelsFetchedAt = Date.now();
+        nowPlayingCache   = null; // Invalidate now-playing when channels change
+        return channels;
+      })().finally(() => { fetchChannelsPromise = null; });
     }
-
-    // Create the fetch promise and store it immediately to prevent races
-    const doFetch = async () => {
-      const channels = await fetchChannels(headers);
-      channelsCache     = channels;
-      channelsFetchedAt = Date.now();
-      nowPlayingCache   = null; // Invalidate now-playing when channels change
-      return channels;
-    };
-
-    fetchChannelsPromise = doFetch();
     try {
       await fetchChannelsPromise;
     } catch (err) {
       console.error('[LiveTV] guide fetch error:', err.message);
       if (!channelsCache) return { channels: [] };
-    } finally {
-      fetchChannelsPromise = null;
     }
   }
 
-  // Now playing cache with promise-based lock to prevent duplicate fetches
+  // Now playing cache with promise coalescing to prevent duplicate fetches
   if (!nowPlayingCache || now >= nowPlayingExpiresAt) {
-    // If already fetching, await the existing promise
-    if (fetchNowPlayingPromise) {
-      let attempts = 0;
-      while (fetchNowPlayingPromise && attempts < MAX_WAIT_ATTEMPTS) {
-        await new Promise(r => setTimeout(r, 500));
-        attempts++;
-      }
-      // Check cache again after waiting
-      if (nowPlayingCache && Date.now() < nowPlayingExpiresAt) {
-        return formatChannelResponse();
-      }
+    if (!fetchNowPlayingPromise) {
+      fetchNowPlayingPromise = (async () => {
+        const programs = await fetchNowPlaying(headers);
+        nowPlayingCache     = programs;
+        nowPlayingFetchedAt = Date.now();
+        return programs;
+      })().finally(() => { fetchNowPlayingPromise = null; });
     }
-
-    // Create the fetch promise
-    const doFetch = async () => {
-      const programs = await fetchNowPlaying(headers);
-      nowPlayingCache     = programs;
-      nowPlayingFetchedAt = Date.now();
-      return programs;
-    };
-
-    fetchNowPlayingPromise = doFetch();
     try {
       await fetchNowPlayingPromise;
     } catch (err) {
       console.error('[LiveTV] now-playing fetch error:', err.message);
       nowPlayingCache = nowPlayingCache || {};
-    } finally {
-      fetchNowPlayingPromise = null;
     }
   }
 

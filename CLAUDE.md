@@ -23,9 +23,11 @@ npm run release            # scripts/release.sh; --dry-run builds both arches wi
 
 # Generate a session secret
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+# Tests (Node built-in test runner)
+npm test           # node --test "test/**/*.test.js"
 ```
 
-No test suite exists. There is no linter configured.
+There is no linter configured.
 
 ## Admin Guide wiki
 
@@ -75,7 +77,7 @@ A channel change always creates a fresh DVR (`startHdhr` / `startRelay({ fresh: 
 
 ### People registry and nicknames
 
-`users.js` persists every Plex account seen (`DATA_PATH/users.json`: id, Plex name, avatar, `nickname`, firstSeen, lastSeen, logins — no email). **The registry, not the session, owns nicknames**: `server.js` overwrites `displayName` from it on every Socket.io connection and `/api/me` (`users.touch(user).nickname`), the auth callback seeds the new session from it, and `POST /api/me/display-name` writes to it. That is what lets a nickname survive sign-outs. Admin *Rename* / *Reset nickname* (`PUT|DELETE /api/admin/users/:id/nickname`) write the registry and then call `sync.applyRename(userId, name)`, which updates the person's live sockets and their sessions, every room's viewer entry (and `hostName`), and rebroadcasts viewers, so it shows at once. A record adopts a session's existing `displayName` only on first sight, so a reset isn't undone by an old session. Nickname changes and new people are written immediately; `lastSeen` updates are batched (5s) and flushed on SIGTERM. `sync.onlineUserIds()` powers the admin list's online dot.
+`users.js` persists every Plex account seen (`DATA_PATH/users.json`: id, Plex name, avatar, `nickname`, firstSeen, lastSeen, logins — no email). **The registry, not the session, owns nicknames**: `server.js` overwrites `displayName` from it on every Socket.io connection and `/api/me` (`users.touch(user).nickname`), the auth callback seeds the new session from it, and `POST /api/me/display-name` writes to it. That is what lets a nickname survive sign-outs. Admin *Rename* / *Reset nickname* (`PUT|DELETE /api/admin/users/:id/nickname`) write the registry and then call `sync.applyRename(userId, name)`, which updates the person's live sockets and their sessions, every room's viewer entry (and `hostName`), and rebroadcasts viewers, so it shows at once. A record adopts a session's existing `displayName` only on first sight, so a reset isn't undone by an old session. Nickname changes and new people are written immediately; `lastSeen` updates are batched (5s) and flushed by `server.js`'s SIGTERM/SIGINT shutdown handler (`users.flush()`, alongside `liveRelay.stopAll()`). `sync.onlineUserIds()` powers the admin list's online dot.
 
 ### Admin Settings (env vars in the UI)
 

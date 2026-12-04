@@ -1011,4 +1011,10 @@ function getDvr(roomId) {
   return dvrs.get(roomId) || null;
 }
 
-module.exports = { startRelay, startHdhr, hdhrEnabled, stopRelay, getRelay, getDvr, splitLayout, splitLayouts, splitLayoutFor, compositeFilter, SPLIT_MAX };
+/** Stop every active relay, pending tune, and DVR (called on graceful server shutdown). */
+function stopAll() {
+  const roomIds = new Set([...pendingTunes.keys(), ...relays.keys(), ...dvrs.keys()]);
+  for (const roomId of roomIds) stopRelay(roomId);
+}
+
+module.exports = { startRelay, startHdhr, hdhrEnabled, stopRelay, stopAll, getRelay, getDvr, splitLayout, splitLayouts, splitLayoutFor, compositeFilter, SPLIT_MAX };

@@ -16,6 +16,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { parseVideoArgs } = require('./ffmpeg-args');
+const { writeJsonAtomic } = require('./jsonStore');
 
 const dataPath = process.env.DATA_PATH || '/data';
 const FILE     = path.join(dataPath, 'settings.json');
@@ -143,8 +144,7 @@ const defined = v => v !== undefined && v !== '';
 
 function persist() {
   try {
-    fs.mkdirSync(dataPath, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(overrides, null, 2), { encoding: 'utf8', mode: 0o600 });
+    writeJsonAtomic(FILE, overrides);
   } catch (err) {
     console.error('[Settings] Failed to write settings.json:', err.message);
   }
@@ -160,8 +160,10 @@ const editable = d => d.type !== 'info' && d.type !== 'secret';
       for (const [id, value] of Object.entries(saved || {})) {
         const d = byId.get(id);
         if (!d || !editable(d) || typeof value !== 'string') continue;
-        // Re-check saved values with today's rules, so one saved before a rule was tightened can't slip in
-        try { normalize(d, value); }
+        // Re-check saved values with today's rules, so one saved before a rule was tightened can't slip in.
+        // Booleans are saved as 'true'/'false' strings, while normalize() expects a JS boolean.
+        const candidate = d.type === 'bool' ? (value === 'true' ? true : value === 'false' ? false : value) : value;
+        try { normalize(d, candidate); }
         catch (err) { console.warn(`[Settings] Ignoring saved "${d.label}": ${err.message}`); continue; }
         overrides[id] = value;
         if (!lockedByEnv.has(id)) process.env[d.env] = value;   // .env wins

@@ -36,6 +36,7 @@ const embed = require('./embed');
 const wordfilter = require('./wordfilter');
 const gifs = require('./gifs');
 const uploads = require('./uploads');
+const liveRelay = require('./live-relay');
 uploads.clearAll();   // chat images belong to rooms, which don't survive a restart
 
 const roomTypesFromEnv = () => ({
@@ -385,3 +386,17 @@ scheduler.init((scheduled) => {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', () => console.log(`Playdarr running on port ${PORT}`));
+
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[Server] Received ${signal} — shutting down`);
+  users.flush();
+  liveRelay.stopAll();
+  const forceExit = setTimeout(() => process.exit(0), 3000).unref();
+  io.close(() => {
+    server.close(() => { clearTimeout(forceExit); process.exit(0); });
+  });
+}
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => shutdown(sig));

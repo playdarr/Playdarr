@@ -7,6 +7,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { randomUUID: uuidv4 } = require('crypto');
+const { writeJsonAtomic } = require('./jsonStore');
 
 const dataPath = process.env.DATA_PATH || '/data';
 const FILE     = path.join(dataPath, 'always-on.json');
@@ -15,8 +16,7 @@ const defs = new Map();   // id -> definition
 
 function persist() {
   try {
-    fs.mkdirSync(dataPath, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(Array.from(defs.values()), null, 2), { encoding: 'utf8', mode: 0o600 });
+    writeJsonAtomic(FILE, Array.from(defs.values()));
   } catch (err) {
     console.error('[AlwaysOn] Failed to write always-on.json:', err.message);
   }

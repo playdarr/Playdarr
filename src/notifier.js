@@ -11,6 +11,7 @@ const { randomUUID: uuidv4 } = require('crypto');
 const scheduler = require('./scheduler');
 const { inviteUrl, googleCalendarUrl } = require('./ical');
 const embed = require('./embed');
+const { writeJsonAtomic } = require('./jsonStore');
 
 const dataPath = process.env.DATA_PATH || '/data';
 const FILE     = path.join(dataPath, 'webhooks.json');
@@ -30,9 +31,8 @@ const hooks = new Map();   // id -> webhook
 // ── Persistence ───────────────────────────────────────────
 function persist() {
   try {
-    fs.mkdirSync(dataPath, { recursive: true });
-    // Webhook URLs (Discord ones embed a secret token) — keep the file private
-    fs.writeFileSync(FILE, JSON.stringify(Array.from(hooks.values()), null, 2), { encoding: 'utf8', mode: 0o600 });
+    // Webhook URLs (Discord ones embed a secret token) — writeJsonAtomic uses mode 0600
+    writeJsonAtomic(FILE, Array.from(hooks.values()));
   } catch (err) {
     console.error('[Webhooks] Failed to write webhooks.json:', err.message);
   }

@@ -170,20 +170,22 @@ socket.on('room-closed', ({ reason }) => {
 });
 
 // ── Invite link (host only) ────────────────────────────────
+let currentInviteUrl = null;
+document.getElementById('copy-invite-btn')?.addEventListener('click', () => {
+  if (!currentInviteUrl) return;
+  navigator.clipboard.writeText(currentInviteUrl).then(() => {
+    const btn = document.getElementById('copy-invite-btn');
+    btn.textContent = 'Copied!';
+    setTimeout(() => btn.textContent = 'Copy Invite Link', 2000);
+  });
+});
+
 function setupInviteLink(inviteToken) {
   const inviteSection = document.getElementById('invite-section');
   if (!inviteSection) return;
 
-  const url = `${location.origin}/join/${inviteToken}`;
+  currentInviteUrl = `${location.origin}/join/${inviteToken}`;
   inviteSection.style.display = 'block';
-
-  document.getElementById('copy-invite-btn').addEventListener('click', () => {
-    navigator.clipboard.writeText(url).then(() => {
-      const btn = document.getElementById('copy-invite-btn');
-      btn.textContent = 'Copied!';
-      setTimeout(() => btn.textContent = 'Copy Invite Link', 2000);
-    });
-  });
 }
 
 // ── Sync indicator ─────────────────────────────────────────

@@ -5,6 +5,7 @@ const path = require('path');
 const { randomUUID: uuidv4 } = require('crypto');
 const { addLocalDays } = require('./timeutil');
 const { RECURRENCE } = require('./ical');
+const { writeJsonAtomic } = require('./jsonStore');
 
 // JavaScript timers are 32-bit signed integers — delays > this overflow.
 // We re-arm the timer in chunks when needed.
@@ -31,8 +32,7 @@ function serialize(scheduled) {
 
 function persist() {
   try {
-    fs.mkdirSync(dataPath, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(Array.from(store.values()).map(serialize), null, 2), { encoding: 'utf8', mode: 0o600 });
+    writeJsonAtomic(FILE, Array.from(store.values()).map(serialize));
   } catch (err) {
     console.error('[Scheduler] Failed to write scheduled.json:', err.message);
   }

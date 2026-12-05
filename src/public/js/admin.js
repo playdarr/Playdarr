@@ -20,6 +20,213 @@ async function api(method, url, body) {
 const LEAD_LABEL = m => m >= 1440 ? '1 day' : m >= 60 ? `${m / 60} hour${m > 60 ? 's' : ''}` : `${m} min`;
 const TYPE_LABEL = { discord: 'Discord', generic: 'Generic JSON' };
 
+// ── Server health ──────────────────────────────────────────
+function fmtBytes(b) {
+  if (!b) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let i = 0, n = b;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
+}
+function fmtUptime(sec) {
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return `${m}m ${sec % 60}s`;
+}
+function fmtDvr(sec) {
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+const ENC_LABEL = { vaapi: 'VAAPI GPU', x264: 'x264 CPU', custom: 'Custom enc', plex: 'Plex DVR' };
+
+async function loadHealth() {
+  try {
+    const h = await api('GET', '/api/admin/health');
+    const tunerClass = h.liveTv.inUse >= h.liveTv.max && h.liveTv.max > 0 ? 'warn' : (h.liveTv.inUse > 0 ? 'ok' : '');
+    const bufClass = h.totals.buffering > 0 ? 'warn' : (h.totals.viewers > 0 ? 'ok' : '');
+    const liveSub = !h.liveTv.enabled ? 'Live TV turned off'
+      : h.liveTv.hdhrEnabled
+        ? (h.liveTv.vaapiDevice ? `HDHR · ${h.liveTv.vaapiDevice}` : (h.liveTv.vaapiRequested ? 'HDHR · VAAPI unavailable (x264)' : 'HDHR · x264 CPU'))
+        : 'Plex DVR source';
+
+    $('health-cards').innerHTML = `
+      <div class="health-card">
+        <div class="health-label">Rooms &amp; Viewers</div>
+        <div class="health-val ${bufClass}">${h.totals.rooms} room${h.totals.rooms === 1 ? '' : 's'} · ${h.totals.viewers} watching</div>
+        <div class="health-sub">${h.totals.buffering ? `${h.totals.buffering} buffering` : `${h.totals.sockets} active socket${h.totals.sockets === 1 ? '' : 's'}`}</div>
+      </div>
+      <div class="health-card">
+        <div class="health-label">Live TV Tuners</div>
+        <div class="health-val ${tunerClass}">${h.liveTv.enabled ? `${h.liveTv.inUse} / ${h.liveTv.max}` : 'Off'}</div>
+        <div class="health-sub">${esc(liveSub)}</div>
+      </div>
+      <div class="health-card">
+        <div class="health-label">DVR Disk</div>
+        <div class="health-val">${esc(fmtBytes(h.liveTv.dvrDiskBytes))}</div>
+        <div class="health-sub">Rolling 1 h buffer across Live TV rooms</div>
+      </div>
+      <div class="health-card">
+        <div class="health-label">Plex Transcodes</div>
+        <div class="health-val">${h.stream.activeTranscodes} active</div>
+        <div class="health-sub">${h.stream.cachedManifests} cached manifest${h.stream.cachedManifests === 1 ? '' : 's'}</div>
+      </div>
+      <div class="health-card">
+        <div class="health-label">Server</div>
+        <div class="health-val">Up ${esc(fmtUptime(h.server.uptimeSec))}</div>
+        <div class="health-sub">RSS ${esc(fmtBytes(h.server.rssBytes))} · v${esc(h.server.version)} · ${esc(h.server.node)}</div>
+      </div>`;
+
+    const active = h.rooms.filter(r => r.viewerCount > 0 || (r.liveTv && r.liveTv.slots > 0));
+    if (!active.length) {
+      $('health-rooms').innerHTML = '';
+      return;
+    }
+    $('health-rooms').innerHTML = active.map(r => {
+      const encBadge = r.liveTv?.encoder
+        ? ` <span class="sched-badge health-enc-${esc(r.liveTv.encoder)}">${esc(ENC_LABEL[r.liveTv.encoder] || r.liveTv.encoder)}</span>`
+        : '';
+      const liveMeta = r.liveTv && r.liveTv.slots
+        ? ` · ${r.liveTv.slots} tuner${r.liveTv.slots === 1 ? '' : 's'} · DVR ${fmtDvr(r.liveTv.dvrSec)} (${fmtBytes(r.liveTv.diskBytes)})${r.liveTv.layout ? ` · ${r.liveTv.layout}` : ''}${r.liveTv.failures ? ` · ${r.liveTv.failures} restart${r.liveTv.failures === 1 ? '' : 's'}` : ''}`
+        : '';
+      const viewerPills = r.viewers.map(v => {
+        const cls = v.buffering ? 'bad' : (v.drift == null ? '' : Math.abs(v.drift) > 2 ? 'bad' : Math.abs(v.drift) > 0.5 ? 'warn' : 'ok');
+        const tag = v.buffering ? 'buffering' : (v.drift != null ? `${v.drift >= 0 ? '+' : ''}${v.drift.toFixed(1)}s` : (r.playing ? 'syncing' : 'paused'));
+        return `<span class="admin-chip health-viewer ${cls}">${esc(v.name)}${v.isHost ? ' 👑' : ''} <code>${esc(tag)}</code></span>`;
+      }).join('');
+      return `
+        <div class="admin-row health-room-row">
+          <div class="admin-row-main">
+            <div class="admin-row-title">${esc(r.name)} <span class="sched-badge">${esc(r.roomType)}</span>${encBadge}</div>
+            <div class="admin-row-sub">${r.playing ? '▶ Playing' : '⏸ Paused'}${r.title ? ` · ${esc(r.title)}` : ''}${esc(liveMeta)}</div>
+            ${viewerPills ? `<div class="admin-chips">${viewerPills}</div>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+  } catch (err) {
+    $('health-cards').innerHTML = `<div class="loading">${esc(err.message)}</div>`;
+  }
+}
+$('health-refresh-btn').addEventListener('click', loadHealth);
+
+// ── Custom emojis & reactions ──────────────────────────────
+let emojiData = { defaults: [], custom: [], max: 60 };
+
+async function loadEmojis() {
+  try {
+    emojiData = await api('GET', '/api/admin/emojis');
+    renderEmojis();
+  } catch (err) {
+    $('emoji-list').innerHTML = `<div class="loading">${esc(err.message)}</div>`;
+  }
+}
+
+function renderEmojis() {
+  $('emoji-defaults').innerHTML = `Built-in reactions: ${emojiData.defaults.map(e => `<span class="emoji-def-pill">${esc(e)}</span>`).join('')} <span class="emoji-count-note">${emojiData.custom.length} / ${emojiData.max} custom</span>`;
+  if (!emojiData.custom.length) {
+    $('emoji-list').innerHTML = '<div class="loading">No custom emojis yet — add an image or Unicode emoji above.</div>';
+    return;
+  }
+  $('emoji-list').innerHTML = emojiData.custom.map(e => `
+    <div class="emoji-admin-card">
+      <div class="emoji-admin-art">
+        ${e.kind === 'image' ? `<img src="${esc(e.url)}" alt=":${esc(e.name)}:">` : `<span>${esc(e.char)}</span>`}
+      </div>
+      <div class="emoji-admin-meta">
+        <div class="emoji-admin-name">:${esc(e.name)}:</div>
+        <div class="emoji-admin-sub">${e.kind === 'image' ? 'image' : 'unicode'} · ${e.reaction ? 'in reaction bar' : 'chat only'}</div>
+      </div>
+      <div class="emoji-admin-actions">
+        <button type="button" class="btn-copy" data-eact="toggle" data-id="${esc(e.id)}" data-on="${e.reaction ? '1' : '0'}" title="Toggle in video & chat reaction bar">${e.reaction ? '★ Reaction' : '☆ Chat only'}</button>
+        <button type="button" class="btn-kick" data-eact="delete" data-id="${esc(e.id)}" data-name="${esc(e.name)}">Delete</button>
+      </div>
+    </div>`).join('');
+}
+
+function syncEmojiForm() {
+  const isImg = $('emoji-kind').value === 'image';
+  $('emoji-file-wrap').style.display = isImg ? 'flex' : 'none';
+  $('emoji-char-wrap').style.display = isImg ? 'none' : 'flex';
+  $('emoji-file').required = isImg;
+  $('emoji-char').required = !isImg;
+}
+$('emoji-kind').addEventListener('change', syncEmojiForm);
+
+let emojiPreviewUrl = null;
+$('emoji-file').addEventListener('change', () => {
+  if (emojiPreviewUrl) { URL.revokeObjectURL(emojiPreviewUrl); emojiPreviewUrl = null; }
+  const file = $('emoji-file').files?.[0];
+  const img = $('emoji-preview');
+  if (!file) { img.style.display = 'none'; return; }
+  emojiPreviewUrl = URL.createObjectURL(file);
+  img.src = emojiPreviewUrl;
+  img.style.display = 'block';
+  // Suggest a shortcode name from the filename if empty
+  if (!$('emoji-name').value.trim()) {
+    const base = file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z0-9]+/, '').slice(0, 24);
+    if (base.length >= 2) $('emoji-name').value = base;
+  }
+});
+
+$('emoji-add-btn').addEventListener('click', () => {
+  $('emoji-form').style.display = 'block';
+  $('emoji-form').reset();
+  $('emoji-reaction').checked = true;
+  $('emoji-preview').style.display = 'none';
+  $('emoji-error').style.display = 'none';
+  syncEmojiForm();
+  $('emoji-name').focus();
+});
+$('emoji-cancel').addEventListener('click', () => { $('emoji-form').style.display = 'none'; });
+
+$('emoji-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('emoji-error').style.display = 'none';
+  const btn = $('emoji-submit');
+  btn.disabled = true;
+  try {
+    const kind = $('emoji-kind').value;
+    const name = $('emoji-name').value.trim();
+    const reaction = $('emoji-reaction').checked;
+    if (kind === 'unicode') {
+      await api('POST', '/api/admin/emojis/unicode', { name, char: $('emoji-char').value.trim(), reaction });
+    } else {
+      const file = $('emoji-file').files?.[0];
+      if (!file) throw new Error('Choose an image file to upload.');
+      const q = new URLSearchParams({ name, reaction: reaction ? '1' : '0' });
+      const res = await fetch(`/api/admin/emojis/image?${q}`, {
+        method: 'POST',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+    }
+    $('emoji-form').style.display = 'none';
+    loadEmojis();
+  } catch (err) {
+    $('emoji-error').textContent = err.message;
+    $('emoji-error').style.display = 'block';
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('emoji-list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-eact]');
+  if (!btn) return;
+  try {
+    if (btn.dataset.eact === 'toggle') {
+      await api('PUT', `/api/admin/emojis/${encodeURIComponent(btn.dataset.id)}`, { reaction: btn.dataset.on !== '1' });
+      loadEmojis();
+    } else if (btn.dataset.eact === 'delete') {
+      if (!confirm(`Delete custom emoji :${btn.dataset.name}:?`)) return;
+      await api('DELETE', `/api/admin/emojis/${encodeURIComponent(btn.dataset.id)}`);
+      loadEmojis();
+    }
+  } catch (err) { alert(err.message); }
+});
+
 // ── Webhooks ───────────────────────────────────────────────
 let meta = { events: {}, types: [], leads: [] };
 let webhooks = [];
@@ -390,10 +597,13 @@ $('sched-list').addEventListener('click', async (e) => {
   } catch (err) { alert(err.message); }
 });
 
+loadHealth();
+loadEmojis();
 loadWebhooks();
 loadScheduled();
 loadPeople();
 loadAlwaysOn();
+setInterval(() => { if (!document.hidden) loadHealth(); }, 5000);
 setInterval(loadScheduled, 60000);
 setInterval(loadAlwaysOn, 10000);
 setInterval(loadPeople, 30000);

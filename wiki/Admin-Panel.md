@@ -2,7 +2,30 @@
 
 Open it from the **Admin** button in the lobby header, or go straight to `/admin`. Anyone who isn't the server owner is redirected to the lobby (and API calls get `403 Server owner only`).
 
-The page has five sections, and there's a separate [Settings page](Settings-Page). Everything refreshes live or on a timer, so you can leave it open.
+The page has seven sections, and there's a separate [Settings page](Settings-Page). Everything refreshes live or on a timer, so you can leave it open.
+
+## Server health
+
+A live operational snapshot (refreshes every 5 seconds, with a manual *Refresh* button):
+
+- **Rooms & Viewers** — open rooms, total viewers, buffering count, and active sockets;
+- **Live TV Tuners** — active channels vs. `LIVETV_MAX_ROOMS`, plus source (`HDHR` / `Plex DVR`) and GPU encoder status (`VAAPI` vs. `x264`);
+- **DVR Disk** — total disk space used by rolling Live TV buffers across open rooms;
+- **Plex Transcodes** — active Plex transcode sessions and cached manifests;
+- **Server** — process uptime, RSS memory, Playdarr version, and Node version;
+- **Per-room breakdown** — encoder badge, DVR duration/size, and per-viewer sync drift / buffering chips for active rooms.
+
+## Custom emojis & reactions
+
+Server-wide emojis managed by the owner and immediately pushed live to every open room:
+
+| Control | What it does |
+|---|---|
+| *+ Add emoji* | Upload an image (PNG, JPEG, WebP or GIF, up to 2 MB — resized to 128×128 WebP, animated GIF/WebP kept, SVG refused) or add a Unicode emoji with a `:shortcode:` name |
+| *★ Reaction* / *☆ Chat only* | Toggles whether the emoji also appears in the video reaction bar and chat reaction picker (all custom emojis work inline in chat via `:name:`, autocomplete, and the chat `☺` picker) |
+| *Delete* | Removes the emoji and deletes its stored WebP file |
+
+Up to 60 custom emojis are supported alongside the 6 built-in reactions.
 
 ## Webhooks
 

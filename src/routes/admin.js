@@ -7,6 +7,9 @@ const users    = require('../users');
 const alwaysOn = require('../always-on');
 const sync     = require('../sync');
 const settings = require('../settings');
+const emojis   = require('../emojis');
+const stream   = require('./stream');
+const pkg      = require('../../package.json');
 const { onlineUserIds } = sync;
 const { sanitizeText } = require('../sanitize');
 const wordfilter = require('../wordfilter');
@@ -158,6 +161,81 @@ router.delete('/always-on/:id', (req, res) => {
   alwaysOn.remove(def.id);
   console.log(`[Admin] ${req.session.user.name} removed always-on room "${def.name}"`);
   res.json({ ok: true });
+});
+
+// ── Live server health ─────────────────────────────────────
+router.get('/health', (req, res) => {
+  const mem = process.memoryUsage();
+  res.json({
+    server: {
+      version: pkg.version,
+      node: process.version,
+      uptimeSec: Math.floor(process.uptime()),
+      rssBytes: mem.rss,
+      heapUsedBytes: mem.heapUsed,
+    },
+    stream: stream.getStats(),
+    ...sync.getHealthSnapshot(),
+  });
+});
+
+// ── Custom emojis & reactions (server-wide) ────────────────
+router.get('/emojis', (req, res) => {
+  res.json(emojis.publicList());
+});
+
+router.post('/emojis/unicode', (req, res) => {
+  try {
+    const emoji = emojis.addUnicode({
+      name: req.body?.name,
+      char: req.body?.char,
+      reaction: req.body?.reaction !== false,
+      createdBy: req.session.user.name,
+    });
+    sync.broadcastEmojis();
+    console.log(`[Admin] ${req.session.user.name} added custom emoji :${emoji.name}: (${emoji.char})`);
+    res.status(201).json({ emoji });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.userMessage || err.message });
+  }
+});
+
+router.post('/emojis/image', express.raw({ type: () => true, limit: emojis.MAX_BYTES }), async (req, res) => {
+  try {
+    const emoji = await emojis.addImage({
+      name: req.query.name,
+      buffer: req.body,
+      reaction: req.query.reaction !== '0' && req.query.reaction !== 'false',
+      createdBy: req.session.user.name,
+    });
+    sync.broadcastEmojis();
+    console.log(`[Admin] ${req.session.user.name} uploaded custom emoji :${emoji.name}:`);
+    res.status(201).json({ emoji });
+  } catch (err) {
+    if (!err.userMessage) console.warn('[Emojis] upload failed:', err.message);
+    res.status(err.status || 400).json({ error: err.userMessage || 'Could not save emoji image.' });
+  }
+});
+
+router.put('/emojis/:id', (req, res) => {
+  const emoji = emojis.update(req.params.id, { reaction: req.body?.reaction });
+  if (!emoji) return res.status(404).json({ error: 'Emoji not found' });
+  sync.broadcastEmojis();
+  console.log(`[Admin] ${req.session.user.name} ${emoji.reaction ? 'enabled' : 'disabled'} reaction bar for :${emoji.name}:`);
+  res.json({ emoji });
+});
+
+router.delete('/emojis/:id', (req, res) => {
+  const removed = emojis.remove(req.params.id);
+  if (!removed) return res.status(404).json({ error: 'Emoji not found' });
+  sync.broadcastEmojis();
+  console.log(`[Admin] ${req.session.user.name} deleted custom emoji :${removed.name}:`);
+  res.json({ ok: true });
+});
+
+router.use((err, req, res, next) => {
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Emoji images must be 2 MB or smaller.' });
+  next(err);
 });
 
 module.exports = router;

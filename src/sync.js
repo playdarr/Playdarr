@@ -1,13 +1,14 @@
 const { randomUUID: uuidv4 } = require('crypto');
 const axios = require('axios');
 const { clearRoomManifest, prewarmManifest } = require('./routes/stream');
-const { startRelay, startHdhr, hdhrEnabled, stopRelay, getRelay, getDvr, splitLayout, splitLayouts, splitLayoutFor, SPLIT_MAX } = require('./live-relay');
+const { startRelay, startHdhr, hdhrEnabled, stopRelay, getRelay, getDvr, getStats: liveRelayStats, splitLayout, splitLayouts, splitLayoutFor, SPLIT_MAX } = require('./live-relay');
 const plex = require('./plex');
 const { sanitizeText } = require('./sanitize');
 const wordfilter = require('./wordfilter');
 const users = require('./users');
 const gifs = require('./gifs');
 const uploads = require('./uploads');
+const emojis = require('./emojis');
 const notifier = require('./notifier');
 const voting = require('./voting');
 const alwaysOn = require('./always-on');
@@ -948,7 +949,7 @@ function setupSync(io, enabledRoomTypes) {
       socketToRoom.set(socket.id, room);
 
       const hostControls = isHost || isAdmin;
-      socket.emit('room-state', { ...room.state(), isHost, hostControls, isAdmin, inviteToken: hostControls ? room.inviteToken : null });
+      socket.emit('room-state', { ...room.state(), isHost, hostControls, isAdmin, inviteToken: hostControls ? room.inviteToken : null, emojis: emojis.publicList() });
       socket.emit('chat-history', room.chatHistory);
       if (room.mutedIds?.has(String(user.id))) socket.emit('chat-muted', { muted: true });
       room.broadcastViewers(io);
@@ -1351,11 +1352,11 @@ function setupSync(io, enabledRoomTypes) {
       if (!mine) console.log(`[Room] ${user.displayName || user.name} deleted a message by ${msg.name} in "${room.name}"`);
     });
 
-    // React to a chat message with one of REACTIONS; sending the same one again takes it back.
+    // React to a chat message with a built-in or enabled custom reaction; sending it again takes it back.
     // msg.reactions = { emoji: [{ id, name }] } — names so people can see who reacted.
     socket.on('chat-react', ({ id, emoji }) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || !REACTIONS.includes(emoji)) return;
+      if (!room || !emojis.isReaction(emoji)) return;
       if (room.mutedIds?.has(String(user.id))) return socket.emit('chat-muted', { muted: true });
       if (!chatReactLimiter.allow(socket.id)) return;
       const msg = room.chatHistory.find(m => m.id === Number(id));
@@ -1401,7 +1402,7 @@ function setupSync(io, enabledRoomTypes) {
       if (!room) return;
       if (!room.settings.reactionsEnabled) return;
       if (!reactionLimiter.allow(socket.id)) return;
-      if (!REACTIONS.includes(emoji)) return;
+      if (!emojis.isReaction(emoji)) return;
       const picture = room.viewers.get(socket.id)?.picture || user.picture || null;
       console.log(`[Reaction] ${user.displayName || user.name} (${user.isGuest ? 'guest' : 'plex'}) picture=${picture ? String(picture).slice(0, 90) : 'none'}`);
       room.broadcast(io, 'reaction', { emoji, name: user.displayName || user.name, picture });
@@ -1816,12 +1817,89 @@ function registerUpload(room, userId, info) {
   }, 15 * 60 * 1000).unref();
 }
 
+/** Broadcast updated server custom emojis to every connected client. */
+function broadcastEmojis() {
+  if (_io) _io.emit('emojis-updated', emojis.publicList());
+}
+
+/** Live server health snapshot for /api/admin/health. */
+function getHealthSnapshot() {
+  const now = Date.now();
+  const relayStats = liveRelayStats();
+  let totalViewers = 0;
+  let totalBuffering = 0;
+
+  const roomList = Array.from(rooms.values()).map(room => {
+    const currentPos = room.playing ? room.currentPosition() : null;
+    let bufferingCount = 0;
+    let maxDriftSec = 0;
+    const viewers = Array.from(room.viewers.values()).map(v => {
+      let drift = null;
+      if (currentPos !== null && v.reportedTime != null && v.reportedAt != null) {
+        const estimated = v.reportedTime + (now - v.reportedAt) / 1000;
+        drift = Math.round((estimated - currentPos) * 10) / 10;
+        maxDriftSec = Math.max(maxDriftSec, Math.abs(drift));
+      }
+      const buffering = !!v.buffering;
+      if (buffering) bufferingCount++;
+      return { name: v.name, isHost: !!v.isHost, isGuest: !!v.isGuest, drift, buffering };
+    });
+    totalViewers += viewers.length;
+    totalBuffering += bufferingCount;
+
+    const liveStat = relayStats.byRoom[room.id] || null;
+    return {
+      id: room.id,
+      name: room.name,
+      roomType: room.roomType,
+      alwaysOn: !!room.persistentId,
+      playing: !!room.playing,
+      title: room.movieTitle || (room.liveTvChannels.length ? room.liveTvChannels.map(c => c.title || c.channel).join(' + ') : null),
+      viewerCount: viewers.length,
+      bufferingCount,
+      maxDriftSec: Math.round(maxDriftSec * 10) / 10,
+      viewers,
+      liveTv: room.roomType === 'livetv' ? {
+        slots: liveTvSlots(room),
+        channels: room.liveTvChannels.map(c => c.channel),
+        layout: room.liveTvChannels.length > 1 ? roomLayout(room) : null,
+        source: liveStat?.source || room.liveTvSource || null,
+        encoder: liveStat?.encoder || null,
+        dvrSec: liveStat?.dvrSec ?? 0,
+        segments: liveStat?.segments ?? 0,
+        diskBytes: liveStat?.diskBytes ?? 0,
+        failures: liveStat?.failures ?? 0,
+      } : null,
+    };
+  });
+
+  return {
+    totals: {
+      rooms: roomList.length,
+      viewers: totalViewers,
+      buffering: totalBuffering,
+      sockets: _io ? _io.sockets.sockets.size : 0,
+    },
+    liveTv: {
+      enabled: !!_enabledRoomTypes.livetv,
+      inUse: liveTvInUse(),
+      max: LIVETV_MAX_ROOMS,
+      splitMax: liveSplitMax(),
+      hdhrEnabled: relayStats.hdhrEnabled,
+      vaapiRequested: relayStats.vaapiRequested,
+      vaapiDevice: relayStats.vaapiDevice,
+      dvrDiskBytes: relayStats.totalDiskBytes,
+    },
+    rooms: roomList,
+  };
+}
+
 /** Which room types the server has turned on (for the admin API). */
 const enabledRoomTypes = () => ({ ..._enabledRoomTypes });
 
 module.exports = {
   setupSync, getRoomByInviteToken, createScheduledRoom, getRoom, adminCloseRoom, onlineUserIds, applyRename,
-  chatRoomFor, registerUpload,
+  chatRoomFor, registerUpload, broadcastEmojis, getHealthSnapshot,
   createPersistentRoom, restorePersistentRooms, getPersistentRoom, removePersistentRoom, enabledRoomTypes,
   liveTvCapacity,
 };

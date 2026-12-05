@@ -18,6 +18,64 @@
 
   <main class="browser-main admin-page">
 
+    <!-- Server health -->
+    <section class="admin-section">
+      <div class="browser-toolbar">
+        <div>
+          <h2>Server health</h2>
+          <p class="admin-hint">Live tuners, encoder mode, DVR storage, Plex transcodes, and viewer sync drift. Refreshes every 5 seconds.</p>
+        </div>
+        <button id="health-refresh-btn" class="btn-copy" type="button">Refresh</button>
+      </div>
+      <div id="health-cards" class="health-grid"><div class="loading">Loading health…</div></div>
+      <div id="health-rooms" class="admin-list" style="margin-top:0.75rem"></div>
+    </section>
+
+    <!-- Custom emojis & reactions -->
+    <section class="admin-section">
+      <div class="browser-toolbar">
+        <div>
+          <h2>Custom emojis &amp; reactions</h2>
+          <p class="admin-hint">Server-wide emojis anyone can type in chat as <code>:name:</code> — and optionally pin to the video reaction bar and chat reaction picker.</p>
+        </div>
+        <button id="emoji-add-btn" class="btn-create" type="button">+ Add emoji</button>
+      </div>
+
+      <form id="emoji-form" class="admin-form" style="display:none" autocomplete="off">
+        <div class="admin-form-grid">
+          <label class="sched-label">Kind
+            <select id="emoji-kind" class="filter-select">
+              <option value="image">Image (PNG, JPEG, WebP or GIF)</option>
+              <option value="unicode">Unicode emoji</option>
+            </select>
+          </label>
+          <label class="sched-label">Shortcode name
+            <input id="emoji-name" class="search-input" type="text" maxlength="24" placeholder="popcorn" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{1,23}" required>
+            <span class="admin-hint">2–24 letters, numbers, _ or -. Used as <code>:name:</code>.</span>
+          </label>
+          <label id="emoji-file-wrap" class="sched-label admin-span">Image file
+            <div class="emoji-upload-row">
+              <input id="emoji-file" class="search-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+              <img id="emoji-preview" class="emoji-preview" alt="" style="display:none">
+            </div>
+            <span class="admin-hint">Up to 2 MB. Resized to 128×128 WebP (animated GIF/WebP supported).</span>
+          </label>
+          <label id="emoji-char-wrap" class="sched-label admin-span" style="display:none">Emoji character
+            <input id="emoji-char" class="search-input" type="text" maxlength="16" placeholder="🍿" style="max-width:140px;font-size:1.2rem">
+          </label>
+          <label class="admin-inline admin-span"><input id="emoji-reaction" type="checkbox" checked> Show in video &amp; chat reaction bar</label>
+        </div>
+        <div id="emoji-error" class="admin-error" style="display:none"></div>
+        <div class="modal-actions">
+          <button type="button" id="emoji-cancel" class="btn-logout">Cancel</button>
+          <button type="submit" id="emoji-submit" class="btn-create">Add emoji</button>
+        </div>
+      </form>
+
+      <div id="emoji-defaults" class="emoji-defaults"></div>
+      <div id="emoji-list" class="emoji-admin-grid"><div class="loading">Loading…</div></div>
+    </section>
+
     <!-- Webhooks -->
     <section class="admin-section">
       <div class="browser-toolbar">

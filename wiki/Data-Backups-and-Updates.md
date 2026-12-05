@@ -12,6 +12,7 @@ Everything lives under `DATA_PATH` (`/data` in the container), which Docker Comp
 | `chat-uploads/` | Images posted in chat, one folder per open room. Deleted when the room closes and cleared on every start | No |
 | `always-on.json` | Always-on rooms (name, type, pinned channel, permanent invite link) | **Yes** |
 | `settings.json` | Settings saved from the admin [Settings page](Settings-Page) | **Yes** |
+| `emojis.json` & `emojis/` | Server-wide custom emojis and their WebP images | **Yes** |
 | `sessions/` | Sign-in sessions (7-day lifetime) | No — people just sign in again |
 | `dvr/` | Live TV recordings | No — temporary; wiped when the server starts |
 
@@ -24,7 +25,7 @@ The three files that matter are tiny. From the project folder, with the containe
 ```bash
 # Replace movienight_sessions with your volume name
 docker run --rm -v movienight_sessions:/data -v "$PWD":/backup alpine \
-  tar czf /backup/playdarr-data-$(date +%F).tgz -C /data scheduled.json webhooks.json users.json always-on.json settings.json
+  tar czf /backup/playdarr-data-$(date +%F).tgz -C /data scheduled.json webhooks.json users.json always-on.json settings.json emojis.json emojis
 ```
 
 (If one of the files doesn't exist yet — for example you've never made a webhook — `tar` will complain about it; drop that name from the command.)

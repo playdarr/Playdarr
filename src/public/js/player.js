@@ -118,6 +118,7 @@ socket.on('room-state', (state) => {
     if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
   }
   setHostUI(isHost, state.inviteToken);
+  if (state.emojis) applyServerEmojis(state.emojis);
   if (state.settings) applyRoomSettings(state.settings);
   applyState(state);
   // Resume intermission overlay if one is active when joining
@@ -796,12 +797,130 @@ document.getElementById('split-tiles')?.addEventListener('click', e => {
   if (b) setSplitAudio(Number(b.dataset.slot));
 });
 
-// Keys 1–4 switch audio — they also work with the video fullscreen, where the labels can't be shown
+// ── Global keyboard shortcuts & Theater mode ───────────────
+let theaterMode = false;
+let sidebarBeforeTheater = false;
+const theaterBtn = document.getElementById('theater-btn');
+const shortcutsModal = document.getElementById('shortcuts-modal');
+
+function setTheaterMode(on) {
+  const next = !!on;
+  if (next === theaterMode) return;
+  theaterMode = next;
+  document.body.classList.toggle('theater-mode', theaterMode);
+  if (theaterBtn) {
+    theaterBtn.classList.toggle('is-active', theaterMode);
+    theaterBtn.setAttribute('aria-pressed', theaterMode ? 'true' : 'false');
+    theaterBtn.title = theaterMode ? 'Exit Theater mode (T)' : 'Theater mode (T)';
+  }
+  if (theaterMode) {
+    sidebarBeforeTheater = sidebarCollapsed;
+    if (!sidebarCollapsed) collapseSidebar();
+  } else if (!sidebarBeforeTheater && sidebarCollapsed) {
+    expandSidebar();
+  }
+  requestAnimationFrame(() => positionSplitTiles());
+}
+function toggleTheaterMode() { setTheaterMode(!theaterMode); }
+theaterBtn?.addEventListener('click', toggleTheaterMode);
+
+function setShortcutsModal(open) {
+  if (!shortcutsModal) return;
+  shortcutsModal.style.display = open ? 'flex' : 'none';
+}
+document.getElementById('shortcuts-btn')?.addEventListener('click', () => setShortcutsModal(true));
+document.getElementById('close-shortcuts-modal')?.addEventListener('click', () => setShortcutsModal(false));
+shortcutsModal?.addEventListener('click', e => { if (e.target === shortcutsModal) setShortcutsModal(false); });
+
+function anyWatchModalOpen() {
+  return ['movie-modal', 'show-modal', 'channel-modal', 'vote-overlay'].some(id => {
+    const el = document.getElementById(id);
+    return el && el.style.display !== 'none';
+  });
+}
+
+function togglePlaybackShortcut() {
+  if (followsOnly() || (roomSettings.playbackLocked && !isHost)) return;
+  if (roomType === 'youtube') {
+    if (!ytPlayer || !ytVideoId) return;
+    const playing = ytPlayer.getPlayerState?.() === YT.PlayerState.PLAYING;
+    const pos = ytPlayer.getCurrentTime?.() || 0;
+    if (playing) { ytPause(); socket.emit('pause', { position: pos }); }
+    else { ytPlay(); socket.emit('play', { position: pos }); }
+    return;
+  }
+  if (!currentKey || video.style.display === 'none') return;
+  if (video.paused) video.play().catch(() => {});
+  else video.pause();
+}
+
+function toggleMuteShortcut() {
+  if (roomType === 'youtube' && ytPlayer && ytVideoId) {
+    if (ytPlayer.isMuted?.()) ytPlayer.unMute?.();
+    else ytPlayer.mute?.();
+    return;
+  }
+  video.muted = !video.muted;
+  const muteBtn = document.getElementById('volume-mute-btn');
+  if (muteBtn) muteBtn.textContent = video.muted || video.volume === 0 ? '🔇' : '🔊';
+}
+
+function toggleFullscreenShortcut() {
+  const target = document.fullscreenElement ? null : (playerContainer || video);
+  if (!target) document.exitFullscreen?.().catch(() => {});
+  else target.requestFullscreen?.().catch(() => {});
+}
+
+// Keys 1–4 switch split audio; Space/K play/pause, M mute, F fullscreen, C chat sidebar, T theater, ? shortcuts
 document.addEventListener('keydown', e => {
-  if (!liveSplit || roomType !== 'livetv' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
-  const n = Number(e.key);
-  if (Number.isInteger(n) && n >= 1 && n <= liveSplit.length) { e.preventDefault(); setSplitAudio(n - 1, { announce: true }); }
+
+  if (e.key === 'Escape') {
+    if (shortcutsModal && shortcutsModal.style.display !== 'none') {
+      e.preventDefault(); setShortcutsModal(false); return;
+    }
+    if (theaterMode && !anyWatchModalOpen()) {
+      e.preventDefault(); setTheaterMode(false); return;
+    }
+    return;
+  }
+
+  if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+    if (anyWatchModalOpen()) return;
+    e.preventDefault();
+    setShortcutsModal(shortcutsModal?.style.display === 'none');
+    return;
+  }
+
+  if (anyWatchModalOpen() || (shortcutsModal && shortcutsModal.style.display !== 'none')) return;
+
+  // Keys 1–4 switch audio — they also work with the video fullscreen, where the labels can't be shown
+  if (liveSplit && roomType === 'livetv') {
+    const n = Number(e.key);
+    if (Number.isInteger(n) && n >= 1 && n <= liveSplit.length) {
+      e.preventDefault(); setSplitAudio(n - 1, { announce: true }); return;
+    }
+  }
+
+  const key = e.key.toLowerCase();
+  if (key === ' ' || key === 'k') {
+    // Don't hijack Space when a button/link has focus (let normal click activation work)
+    if (key === ' ' && e.target.closest?.('button, a, [role="button"]')) return;
+    e.preventDefault();
+    togglePlaybackShortcut();
+  } else if (key === 'm') {
+    e.preventDefault(); toggleMuteShortcut();
+  } else if (key === 'f') {
+    e.preventDefault(); toggleFullscreenShortcut();
+  } else if (key === 'c') {
+    e.preventDefault();
+    if (theaterMode) setTheaterMode(false);
+    else if (sidebarCollapsed) expandSidebar();
+    else collapseSidebar();
+  } else if (key === 't') {
+    e.preventDefault(); toggleTheaterMode();
+  }
 });
 
 /** Lay the labels over the tiles: the picture is letterboxed inside the <video> box (object-fit: contain). */
@@ -1470,8 +1589,7 @@ function preparePipWindow(w, title) {
   stage.className = 'player-container pip-stage';
   const bar = d.createElement('div');
   bar.className = 'reaction-bar pip-reaction-bar';
-  bar.innerHTML = [...document.querySelectorAll('#reaction-bar .reaction-btn')]
-    .map(b => `<button class="reaction-btn" type="button" data-emoji="${esc(b.dataset.emoji)}">${esc(b.dataset.emoji)}</button>`).join('');
+  bar.innerHTML = reactionButtonsHtml();
   bar.addEventListener('click', e => {
     const b = e.target.closest('.reaction-btn');
     if (b) socket.emit('reaction', { emoji: b.dataset.emoji });
@@ -2140,7 +2258,81 @@ function formatVideoTime(s) {
 }
 const clockTime = at => new Date(at || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-// Escape a chat line, turn links into links, and highlight @mentions of people in the room (and @everyone / @all)
+// ── Server custom emojis & reactions ───────────────────────
+const DEFAULT_REACTIONS = ['👍', '❤️', '😂', '😱', '😮', '👏'];
+let serverEmojis = { defaults: DEFAULT_REACTIONS.slice(), custom: [] };
+let customEmojiByName = new Map();  // name -> custom emoji object
+let customEmojiByToken = new Map(); // ':name:' -> custom emoji object
+
+function activeReactionTokens() {
+  return [
+    ...(serverEmojis.defaults || DEFAULT_REACTIONS),
+    ...(serverEmojis.custom || []).filter(e => e.reaction).map(e => e.token),
+  ];
+}
+
+function emojiMarkup(token, cls = 'custom-emoji') {
+  const item = customEmojiByToken.get(token);
+  if (!item) return esc(token);
+  if (item.kind === 'image') {
+    return `<img class="${cls}" src="${esc(location.origin + item.url)}" alt=":${esc(item.name)}:" title=":${esc(item.name)}:">`;
+  }
+  return `<span title=":${esc(item.name)}:">${esc(item.char)}</span>`;
+}
+
+function reactionButtonsHtml() {
+  return activeReactionTokens().map(tok => {
+    const item = customEmojiByToken.get(tok);
+    const label = item ? `:${item.name}:` : tok;
+    return `<button class="reaction-btn" type="button" data-emoji="${esc(tok)}" title="${esc(label)}">${emojiMarkup(tok, 'reaction-emoji-img')}</button>`;
+  }).join('');
+}
+
+function renderReactionBars() {
+  const html = reactionButtonsHtml();
+  const mainBar = document.getElementById('reaction-bar');
+  if (mainBar) mainBar.innerHTML = html;
+  const pipBar = pipStage?.querySelector('.pip-reaction-bar');
+  if (pipBar) pipBar.innerHTML = html;
+}
+
+function renderEmojiPanel() {
+  const btn = document.getElementById('chat-emoji-btn');
+  const grid = document.getElementById('emoji-grid');
+  const list = serverEmojis.custom || [];
+  if (btn) btn.style.display = list.length ? '' : 'none';
+  if (!list.length) closeEmojiPanel();
+  if (!grid) return;
+  grid.innerHTML = list.map(e =>
+    `<button type="button" class="emoji-opt" data-token="${esc(e.token)}" title="${esc(e.token)}">${e.kind === 'image' ? `<img src="${esc(location.origin + e.url)}" alt="${esc(e.token)}">` : `<span>${esc(e.char)}</span>`}<span class="emoji-opt-name">:${esc(e.name)}:</span></button>`
+  ).join('');
+}
+
+function applyServerEmojis(data) {
+  if (!data || typeof data !== 'object') return;
+  serverEmojis = {
+    defaults: Array.isArray(data.defaults) ? data.defaults : DEFAULT_REACTIONS.slice(),
+    custom: Array.isArray(data.custom) ? data.custom : [],
+  };
+  customEmojiByName = new Map(serverEmojis.custom.map(e => [e.name, e]));
+  customEmojiByToken = new Map(serverEmojis.custom.map(e => [e.token, e]));
+  renderReactionBars();
+  renderEmojiPanel();
+  // Refresh existing chat message reaction pills and inline custom emojis
+  chatMessages.querySelectorAll('.chat-msg[data-id]').forEach(el => {
+    const m = chatLog.get(Number(el.dataset.id));
+    if (!m || m.isSystem || m.deleted) return;
+    const rxEl = el.querySelector('.chat-reactions');
+    if (rxEl) rxEl.outerHTML = reactionsHtml(m);
+    const txtEl = el.querySelector('.chat-text');
+    if (txtEl && m.text) txtEl.innerHTML = chatHtml(m.text);
+  });
+}
+
+socket.on('emojis-updated', applyServerEmojis);
+fetch('/api/emojis').then(r => (r.ok ? r.json() : null)).then(d => { if (d) applyServerEmojis(d); }).catch(() => {});
+
+// Escape a chat line, turn links into links, highlight @mentions, and render server :custom: emojis
 function chatHtml(text) {
   const names = lastViewers.map(v => v.name).filter(Boolean).concat(['everyone', 'all'])
     .sort((a, b) => b.length - a.length)
@@ -2151,7 +2343,16 @@ function chatHtml(text) {
     return `<a class="chat-link" href="${href}" target="_blank" rel="noopener noreferrer nofollow">${href}</a>${trail}`;
   });
   const re = new RegExp('(^|[\\s(\\[])(@(?:' + names.join('|') + '))(?![\\p{L}\\p{N}_])', 'giu');
-  return html.replace(re, (m, pre, tag) => `${pre}<span class="chat-mention-tag">${tag}</span>`);
+  html = html.replace(re, (m, pre, tag) => `${pre}<span class="chat-mention-tag">${tag}</span>`);
+  if (customEmojiByName.size) {
+    // Only replace :name: tokens outside HTML tags, and only when :name: is a registered server emoji
+    html = html.replace(/(<[^>]+>)|:([a-z0-9][a-z0-9_-]{1,23}):/gi, (match, tag, name) => {
+      if (tag) return tag;
+      const item = customEmojiByName.get(name.toLowerCase());
+      return item ? emojiMarkup(item.token, 'chat-custom-emoji') : match;
+    });
+  }
+  return html;
 }
 
 const chatAtBottom = () => chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 40;
@@ -2217,15 +2418,16 @@ function chatMsgInner(m, ts) {
   return head + quote + image + text + gif + reactionsHtml(m) + actions;
 }
 
-// Reactions on a message: the same six emojis as the video reactions, one pill each with a count; yours is lit
-const CHAT_REACTIONS = ['👍', '❤️', '😂', '😱', '😮', '👏'];
+// Reactions on a message: built-in + enabled server custom reactions, one pill each with a count; yours is lit
 function reactionsHtml(m) {
   const rx = m.reactions || {};
   const me = String(myUserId());
-  const pills = CHAT_REACTIONS.filter(e => rx[e]?.length).map(e => {
+  const order = activeReactionTokens();
+  const keys = [...order.filter(e => rx[e]?.length), ...Object.keys(rx).filter(e => rx[e]?.length && !order.includes(e))];
+  const pills = keys.map(e => {
     const who = rx[e].map(r => r.name);
     const mine = rx[e].some(r => r.id === me);
-    return `<button type="button" class="chat-rx${mine ? ' mine' : ''}" data-emoji="${esc(e)}" title="${esc(who.join(', '))}">${e} <span>${who.length}</span></button>`;
+    return `<button type="button" class="chat-rx${mine ? ' mine' : ''}" data-emoji="${esc(e)}" title="${esc(who.join(', '))}">${emojiMarkup(e, 'chat-rx-img')} <span>${who.length}</span></button>`;
   }).join('');
   return `<div class="chat-reactions">${pills}</div>`;
 }
@@ -2294,7 +2496,7 @@ chatMessages.addEventListener('click', e => {
     const open = act.closest('.chat-msg').querySelector('.chat-rx-picker');
     closeReactPicker();
     if (!open) act.closest('.chat-msg').insertAdjacentHTML('beforeend',
-      `<div class="chat-rx-picker">${CHAT_REACTIONS.map(e => `<button type="button" class="chat-rx-opt" data-emoji="${e}">${e}</button>`).join('')}</div>`);
+      `<div class="chat-rx-picker">${activeReactionTokens().map(e => `<button type="button" class="chat-rx-opt" data-emoji="${esc(e)}" title="${esc(e)}">${emojiMarkup(e, 'chat-rx-img')}</button>`).join('')}</div>`);
     return;
   }
   if (act.dataset.act === 'reply') { setReply(m); chatInput.focus(); }
@@ -2394,14 +2596,45 @@ fetch('/api/config').then(r => r.json()).then(c => {
 }).catch(() => {});
 
 function closeGifPanel() { gifPanel.style.display = 'none'; gifBtn.classList.remove('active'); }
+const emojiPanel = document.getElementById('emoji-panel');
+const emojiBtn   = document.getElementById('chat-emoji-btn');
+const emojiGrid  = document.getElementById('emoji-grid');
+function closeEmojiPanel() {
+  const panel = document.getElementById('emoji-panel');
+  if (panel) panel.style.display = 'none';
+  document.getElementById('chat-emoji-btn')?.classList.remove('active');
+}
+emojiBtn?.addEventListener('click', () => {
+  if (emojiPanel.style.display !== 'none') return closeEmojiPanel();
+  closeGifPanel();
+  emojiPanel.style.display = ''; emojiBtn.classList.add('active');
+});
+emojiGrid?.addEventListener('click', e => {
+  const b = e.target.closest('.emoji-opt');
+  if (!b) return;
+  const tok = b.dataset.token;
+  const pos = chatInput.selectionStart ?? chatInput.value.length;
+  const before = chatInput.value.slice(0, pos);
+  const after = chatInput.value.slice(chatInput.selectionEnd ?? pos);
+  const padL = before && !/\s$/.test(before) ? ' ' : '';
+  const padR = after && !/^\s/.test(after) ? ' ' : ' ';
+  chatInput.value = before + padL + tok + padR + after;
+  const caret = before.length + padL.length + tok.length + padR.length;
+  chatInput.setSelectionRange(caret, caret);
+  autosizeChat();
+  closeEmojiPanel();
+  chatInput.focus();
+});
+
 gifBtn.addEventListener('click', () => {
   if (gifPanel.style.display !== 'none') return closeGifPanel();
+  closeEmojiPanel();
   gifPanel.style.display = ''; gifBtn.classList.add('active');
   gifSearch.value = ''; loadGifs('', true); gifSearch.focus();
 });
 gifSearch.addEventListener('input', () => { clearTimeout(gifTimer); gifTimer = setTimeout(() => loadGifs(gifSearch.value.trim(), true), 350); });
 gifSearch.addEventListener('keydown', e => { if (e.key === 'Escape') { closeGifPanel(); chatInput.focus(); } });
-chatMessages.addEventListener('pointerdown', closeGifPanel);   // clicking back into the conversation closes the picker
+chatMessages.addEventListener('pointerdown', () => { closeGifPanel(); closeEmojiPanel(); });   // clicking back into the conversation closes pickers
 gifGrid.addEventListener('scroll', () => {
   if (gifNext != null && !gifLoading && gifGrid.scrollTop + gifGrid.clientHeight > gifGrid.scrollHeight - 120) loadGifs(gifQuery, false);
 });
@@ -2511,11 +2744,11 @@ chatSection.addEventListener('drop', e => {
   e.preventDefault(); attachImage(file);
 });
 
-// ── @mention picker ────────────────────────────────────────
+// ── @mention & :emoji: picker ──────────────────────────────
 const mentionBox = document.getElementById('mention-box');
-let mentionItems = [];   // names currently offered
+let mentionItems = [];   // { insert, html } currently offered
 let mentionIdx   = 0;
-let mentionStart = -1;   // index of the '@' being completed
+let mentionStart = -1;   // index of the '@' or ':' being completed
 
 function closeMentions() { mentionBox.style.display = 'none'; mentionItems = []; mentionStart = -1; }
 
@@ -2523,27 +2756,42 @@ function updateMentions() {
   const pos = chatInput.selectionStart ?? chatInput.value.length;
   const before = chatInput.value.slice(0, pos);
   const m = /(^|\s)@([^\s@]*)$/.exec(before);
-  if (!m) return closeMentions();
-  const q = m[2].toLowerCase();
-  mentionStart = pos - m[2].length - 1;
-  const others = [...new Set(lastViewers.filter(v => v.socketId !== socket.id && v.name).map(v => v.name))];
-  const pool = others.concat(others.length ? ['everyone'] : []);
-  mentionItems = pool.filter(n => n.toLowerCase().split(/\s+/).some(w => w.startsWith(q)) || n.toLowerCase().startsWith(q)).slice(0, 6);
+  if (m) {
+    const q = m[2].toLowerCase();
+    mentionStart = pos - m[2].length - 1;
+    const others = [...new Set(lastViewers.filter(v => v.socketId !== socket.id && v.name).map(v => v.name))];
+    const pool = others.concat(others.length ? ['everyone'] : []);
+    const hits = pool.filter(n => n.toLowerCase().split(/\s+/).some(w => w.startsWith(q)) || n.toLowerCase().startsWith(q)).slice(0, 6);
+    mentionItems = hits.map(n => ({ insert: '@' + n + ' ', html: `@${esc(n)}` }));
+  } else if (customEmojiByName.size) {
+    const em = /(^|\s):([a-z0-9_-]*)$/i.exec(before);
+    if (!em) return closeMentions();
+    const q = em[2].toLowerCase();
+    mentionStart = pos - em[2].length - 1;
+    const hits = (serverEmojis.custom || []).filter(e => e.name.includes(q)).slice(0, 6);
+    mentionItems = hits.map(e => ({
+      insert: e.token + ' ',
+      html: `<span class="mention-emoji-preview">${emojiMarkup(e.token, 'chat-rx-img')}</span> :${esc(e.name)}:`,
+    }));
+  } else {
+    return closeMentions();
+  }
   if (!mentionItems.length) return closeMentions();
   mentionIdx = Math.min(mentionIdx, mentionItems.length - 1);
-  mentionBox.innerHTML = mentionItems.map((n, i) =>
-    `<button type="button" class="mention-opt${i === mentionIdx ? ' active' : ''}" data-i="${i}">@${esc(n)}</button>`).join('');
+  mentionBox.innerHTML = mentionItems.map((item, i) =>
+    `<button type="button" class="mention-opt${i === mentionIdx ? ' active' : ''}" data-i="${i}">${item.html}</button>`).join('');
   mentionBox.style.display = 'flex';
 }
 
 function pickMention(i) {
-  const name = mentionItems[i];
-  if (name == null || mentionStart < 0) return;
+  const item = mentionItems[i];
+  if (!item || mentionStart < 0) return;
   const pos = chatInput.selectionStart ?? chatInput.value.length;
-  chatInput.value = chatInput.value.slice(0, mentionStart) + '@' + name + ' ' + chatInput.value.slice(pos);
-  const caret = mentionStart + name.length + 2;
+  chatInput.value = chatInput.value.slice(0, mentionStart) + item.insert + chatInput.value.slice(pos);
+  const caret = mentionStart + item.insert.length;
   chatInput.setSelectionRange(caret, caret);
   closeMentions();
+  autosizeChat();
   chatInput.focus();
 }
 
@@ -2704,9 +2952,18 @@ socket.on('reaction', ({ emoji, name, picture }) => {
   const el = document.createElement('div');
   el.className = 'floating-reaction';
   el.title = name || '';
-  const glyph = document.createElement('span');
-  glyph.textContent = emoji;
-  el.appendChild(glyph);
+  const custom = customEmojiByToken.get(emoji);
+  if (custom && custom.kind === 'image') {
+    const img = document.createElement('img');
+    img.className = 'floating-reaction-img';
+    img.src = location.origin + custom.url;
+    img.alt = custom.token;
+    el.appendChild(img);
+  } else {
+    const glyph = document.createElement('span');
+    glyph.textContent = custom ? custom.char : emoji;
+    el.appendChild(glyph);
+  }
   // Who reacted: avatar (or initial for guests) at the bottom-left of the emoji
   let badge;
   if (picture) {

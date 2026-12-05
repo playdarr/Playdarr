@@ -8,6 +8,7 @@ require('dotenv').config({ quiet: true });
 
 // Applies admin-saved settings to process.env (anything defined in .env wins) — must run before other modules read it
 const settings = require('./settings');
+const emojis = require('./emojis');
 
 const express = require('express');
 const http = require('http');
@@ -188,6 +189,18 @@ app.get('/api/config', (req, res) => res.json({ enabledRoomTypes, gifs: gifs.ena
 
 // Chat images: paste/upload and serve (routes/chat-images.js, uploads.js)
 app.use('/api/chat', requireAuth, require('./routes/chat-images'));
+
+// Server-level custom emojis & reactions (managed in /admin; usable by all signed-in viewers incl. guests)
+app.get('/api/emojis', requireAuth, (req, res) => res.json(emojis.publicList()));
+app.get('/api/emojis/:id', requireAuth, (req, res) => {
+  const file = emojis.filePath(req.params.id);
+  if (!file) return res.status(404).send('Not found');
+  res.setHeader('Content-Type', 'image/webp');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(file);
+});
 
 // GIF search for the chat picker (guests too). The Giphy key never leaves the server; see gifs.js.
 const gifLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });

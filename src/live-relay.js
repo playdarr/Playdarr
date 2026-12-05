@@ -702,6 +702,7 @@ class HdhrSource {
     this.nextDisc  = false;
     this.stderrLines = 0;
     this.useHw = vaapiAvailable();   // flips to false if the GPU path keeps failing
+    this.encoder = this.useHw && !customVideoArgs() ? 'vaapi' : (customVideoArgs() ? 'custom' : 'x264');
     if (vaapiRequested() && !this.useHw) console.warn('[HDHR] LIVETV_HWACCEL is set but no Intel/AMD render device found in /dev/dri — using software x264');
   }
 
@@ -788,8 +789,9 @@ class HdhrSource {
     // (from the furthest track, so a new run's audio can't overlap the last run's)
     const base = Math.max(this.dvr.total, ...this.dvr.audio.map(t => t.total));
     const hw = this.useHw && !customVideoArgs();
+    this.encoder = hw ? 'vaapi' : (customVideoArgs() ? 'custom' : 'x264');
     const args = this._args(hw);
-    console.log(`[HDHR] ${this.roomId}: ffmpeg start ch ${this.channel} enc=${hw ? 'vaapi' : (customVideoArgs() ? 'custom' : 'x264')} (seg #${this.dvr.nextIdx}${this.nextDisc ? ', after restart' : ''})`);
+    console.log(`[HDHR] ${this.roomId}: ffmpeg start ch ${this.channel} enc=${this.encoder} (seg #${this.dvr.nextIdx}${this.nextDisc ? ', after restart' : ''})`);
     this.spawnedAt = Date.now();
     const extra = split ? this.channels.map(() => 'pipe') : [];
     this.proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe', ...extra] });
@@ -1011,10 +1013,49 @@ function getDvr(roomId) {
   return dvrs.get(roomId) || null;
 }
 
+function dirSizeBytes(dir) {
+  let total = 0;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      try { total += fs.statSync(path.join(dir, name)).size; } catch { /* trimmed mid-scan */ }
+    }
+  } catch { /* dir missing */ }
+  return total;
+}
+
+/** Live stats for /api/admin/health: per-room encoder/DVR usage and total DVR bytes on disk. */
+function getStats() {
+  const byRoom = {};
+  let totalDiskBytes = 0;
+  for (const [roomId, dvr] of dvrs.entries()) {
+    const relay = relays.get(roomId);
+    const info = dvr.info();
+    const diskBytes = dirSizeBytes(dvr.dir);
+    totalDiskBytes += diskBytes;
+    const isHdhr = relay instanceof HdhrSource;
+    byRoom[roomId] = {
+      source: isHdhr ? 'hdhr' : (relay ? 'plex' : null),
+      encoder: isHdhr ? relay.encoder : (relay ? 'plex' : null),
+      dvrSec: Math.max(0, Math.round(info.edge - info.start)),
+      segments: dvr.entries.length,
+      diskBytes,
+      failures: isHdhr ? relay.failures : 0,
+    };
+  }
+  const gpu = vaapiRequested() ? vaapiDevice() : null;
+  return {
+    byRoom,
+    totalDiskBytes,
+    hdhrEnabled: hdhrEnabled(),
+    vaapiRequested: vaapiRequested(),
+    vaapiDevice: gpu ? `${gpu.device} (${gpu.vendor})` : null,
+  };
+}
+
 /** Stop every active relay, pending tune, and DVR (called on graceful server shutdown). */
 function stopAll() {
   const roomIds = new Set([...pendingTunes.keys(), ...relays.keys(), ...dvrs.keys()]);
   for (const roomId of roomIds) stopRelay(roomId);
 }
 
-module.exports = { startRelay, startHdhr, hdhrEnabled, stopRelay, stopAll, getRelay, getDvr, splitLayout, splitLayouts, splitLayoutFor, compositeFilter, SPLIT_MAX };
+module.exports = { startRelay, startHdhr, hdhrEnabled, stopRelay, stopAll, getRelay, getDvr, getStats, splitLayout, splitLayouts, splitLayoutFor, compositeFilter, SPLIT_MAX };

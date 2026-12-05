@@ -592,4 +592,11 @@ router.get('/thumb/:ratingKey', async (req, res) => {
   }
 });
 
-module.exports = { router, clearRoomManifest, prewarmManifest, resolveProxyUrl };
+function getStats() {
+  return {
+    activeTranscodes: activeSessions.size,
+    cachedManifests: manifestCache.size,
+  };
+}
+
+module.exports = { router, clearRoomManifest, prewarmManifest, resolveProxyUrl, getStats };

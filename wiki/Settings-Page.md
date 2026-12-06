@@ -10,6 +10,7 @@
 | 🔒 **Set in .env** and a greyed-out control | This is defined in your `.env` file. **`.env` always takes priority**, so it can't be changed here. Edit `.env` and recreate the container (`docker compose up -d --force-recreate`) to change it. |
 | **Customised** and a *Reset* link | You've changed it here. *Reset* goes back to the default. |
 | **Applies after a restart** | The server only reads this once at startup. Your change is saved and takes effect after the next restart. Only the *Channel guide server* works this way. |
+| **Plex only** | This setting requires Plex (`MEDIA_SERVER=plex`) and is disabled when Playdarr is connected to Jellyfin or Emby. |
 | **Advanced** | Only needed in unusual setups. |
 
 Good to know:
@@ -23,7 +24,7 @@ Good to know:
 ## What's on the page
 
 ### Room types
-Turn movie, TV show, YouTube and Live TV rooms on or off. Rooms that are already open keep running. Switching Live TV on or off needs no restart, and an always-on Live TV room opens as soon as you switch the type on.
+Turn movie, TV show, YouTube and Live TV rooms on or off. Rooms that are already open keep running. Switching Live TV on or off needs no restart, and an always-on Live TV room opens as soon as you switch the type on. **Live TV rooms are Plex only** and are locked off when using Jellyfin or Emby.
 
 ### Scheduling
 The **default time zone** pre-selected when someone schedules a watch night.

@@ -45,10 +45,14 @@ const roomTypesFromEnv = () => ({
   movie:   process.env.ROOM_TYPE_MOVIE   !== 'false',
   tv:      process.env.ROOM_TYPE_TV      !== 'false',
   youtube: process.env.ROOM_TYPE_YOUTUBE !== 'false',
-  livetv:  process.env.ROOM_TYPE_LIVETV  === 'true',
+  // Live TV rooms rely on Plex's EPG/DVR integration and are only supported with Plex
+  livetv:  provider.type === 'plex' && process.env.ROOM_TYPE_LIVETV === 'true',
 });
 // One shared object (sync.js holds the same reference), updated in place when the admin changes a room-type setting
 const enabledRoomTypes = roomTypesFromEnv();
+if (provider.type !== 'plex' && process.env.ROOM_TYPE_LIVETV === 'true') {
+  console.warn(`[LiveTV] Live TV rooms are only supported with Plex — disabled while MEDIA_SERVER=${provider.type}`);
+}
 settings.onChange(['roomMovie', 'roomTv', 'roomYoutube', 'roomLivetv'], () => {
   Object.assign(enabledRoomTypes, roomTypesFromEnv());
   restorePersistentRooms();   // an always-on room whose type was just switched on opens now
@@ -225,9 +229,11 @@ app.get('/api/gifs', requireAuth, gifLimiter, async (req, res) => {
   }
 });
 
-// Always mounted, so Live TV can be switched on from the admin settings without a restart
+// Always mounted, so Live TV can be switched on from the admin settings without a restart (Plex only)
 app.use('/api/livetv', requireAuth,
-  (req, res, next) => (enabledRoomTypes.livetv ? next() : res.status(404).json({ error: 'Live TV is turned off' })),
+  (req, res, next) => (provider.type !== 'plex'
+    ? res.status(404).json({ error: 'Live TV rooms are only supported with Plex' })
+    : enabledRoomTypes.livetv ? next() : res.status(404).json({ error: 'Live TV is turned off' })),
   require('./routes/livetv'));
 
 app.get('/api/me', (req, res) => {

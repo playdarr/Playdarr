@@ -1,5 +1,7 @@
 # Live TV Administration
 
+> **Plex only:** Live TV rooms are only supported when Playdarr is connected to **Plex** (`MEDIA_SERVER=plex`). When using Jellyfin or Emby, Live TV rooms and settings are automatically disabled.
+
 Live TV rooms let everyone watch the same broadcast channel in sync, with a host who controls playback and a per-room recording buffer so people can pause and rewind.
 
 ## How it works

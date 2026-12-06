@@ -50,7 +50,8 @@ function control(s) {
 
 function row(s) {
   const tags = [];
-  if (s.source === 'env') tags.push(`<span class="set-tag set-tag-env" title="${s.readOnly ? 'Defined in your .env file. Edit .env and recreate the container to change it.' : 'Defined in your .env file, so it can’t be changed here. Edit .env and recreate the container to change it.'}">🔒 Set in .env</span>`);
+  if (s.unavailable) tags.push('<span class="set-tag" title="Live TV rooms require MEDIA_SERVER=plex">Plex only</span>');
+  else if (s.source === 'env') tags.push(`<span class="set-tag set-tag-env" title="${s.readOnly ? 'Defined in your .env file. Edit .env and recreate the container to change it.' : 'Defined in your .env file, so it can’t be changed here. Edit .env and recreate the container to change it.'}">🔒 Set in .env</span>`);
   else if (s.source === 'ui') tags.push('<span class="set-tag set-tag-ui">Customised</span>');
   if (s.restart) tags.push('<span class="set-tag set-tag-restart" title="Read once at startup">Applies after a restart</span>');
   if (s.advanced) tags.push('<span class="set-tag">Advanced</span>');

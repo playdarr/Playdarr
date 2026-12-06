@@ -2,7 +2,18 @@ const express = require('express');
 const router = express.Router();
 const axios = require('axios');
 const crypto = require('crypto');
+const rateLimit = require('express-rate-limit');
 const liveTvManager = require('../livetv-manager');
+const subtitles = require('../subtitles');
+
+const subSearchLimiter = rateLimit({
+  windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Too many subtitle searches — wait a moment.' },
+});
+const subDownloadLimiter = rateLimit({
+  windowMs: 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Too many subtitle downloads — wait a moment.' },
+});
 
 const PLEX_URL = process.env.PLEX_URL;
 const PLEX_TOKEN = process.env.PLEX_TOKEN;
@@ -167,6 +178,7 @@ async function callPlexStartM3u8({ plexBaseUrl, plexToken, sessionId, ratingKey,
     videoCodec: 'h264',
     audioCodec: 'aac',
     protocol: 'hls',
+    subtitles: 'none',
     copyts: '1',
     mediaIndex: '0',
     partIndex: '0',
@@ -559,6 +571,100 @@ async function handleProxy(req, res, plexBaseUrl, plexToken, proxyPrefix) {
 
 router.get('/proxy/*splat',      (req, res) => handleProxy(req, res, PLEX_URL,        PLEX_TOKEN,        '/api/stream/proxy'));
 router.get('/proxy-live/*splat', (req, res) => handleProxy(req, res, LIVETV_PLEX_URL, LIVETV_PLEX_TOKEN, '/api/stream/proxy-live'));
+
+// ── Per-viewer subtitles (WebVTT sidecars — never burned into the shared stream) ──
+router.get('/subtitles/:roomId/:ratingKey', async (req, res) => {
+  const { roomId, ratingKey } = req.params;
+  if (!/^\d+$/.test(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
+  const gRoom = guestRoom(req);
+  if (gRoom !== undefined) {
+    if (!gRoom || gRoom.id !== roomId || String(gRoom.movieKey) !== ratingKey) {
+      return res.status(403).json({ error: 'Not playing in your room' });
+    }
+  }
+  try {
+    const base = `/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(ratingKey)}`;
+    const tracks = await subtitles.listTracks(ratingKey, base);
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.json({ tracks, canSearch: subtitles.allowedFor(req.session?.user), languages: subtitles.SEARCH_LANGUAGES });
+  } catch (err) {
+    console.warn(`[Subtitles] track list failed for ${ratingKey}:`, err.message);
+    res.json({ tracks: [], canSearch: subtitles.allowedFor(req.session?.user), languages: subtitles.SEARCH_LANGUAGES });
+  }
+});
+
+// Plex on-demand subtitle search (OpenSubtitles via Plex Media Server)
+router.get('/subtitles/:roomId/:ratingKey/search', subSearchLimiter, async (req, res) => {
+  const { roomId, ratingKey } = req.params;
+  if (!/^\d+$/.test(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
+  if (!subtitles.allowedFor(req.session?.user)) {
+    return res.status(403).json({ error: 'Plex subtitle search is not enabled for your account.' });
+  }
+  const gRoom = guestRoom(req);
+  if (gRoom !== undefined) {
+    if (!gRoom || gRoom.id !== roomId || String(gRoom.movieKey) !== ratingKey) {
+      return res.status(403).json({ error: 'Not playing in your room' });
+    }
+  }
+  try {
+    const results = await subtitles.searchPlex(ratingKey, {
+      language: req.query.language || 'en',
+      hearingImpaired: req.query.sdh === '1' ? 1 : 0,
+      forced: req.query.forced === '1' ? 1 : 0,
+      title: req.query.q || '',
+    });
+    res.json({ results });
+  } catch (err) {
+    console.warn(`[Subtitles] Plex search failed for ${ratingKey}:`, err.response?.status || err.message);
+    res.status(502).json({ error: 'Could not search Plex subtitles right now.' });
+  }
+});
+
+router.post('/subtitles/:roomId/:ratingKey/download', subDownloadLimiter, async (req, res) => {
+  const { roomId, ratingKey } = req.params;
+  if (!/^\d+$/.test(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
+  if (!subtitles.allowedFor(req.session?.user)) {
+    return res.status(403).json({ error: 'Plex subtitle search is not enabled for your account.' });
+  }
+  const gRoom = guestRoom(req);
+  if (gRoom !== undefined) {
+    if (!gRoom || gRoom.id !== roomId || String(gRoom.movieKey) !== ratingKey) {
+      return res.status(403).json({ error: 'Not playing in your room' });
+    }
+  }
+  try {
+    const base = `/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(ratingKey)}`;
+    const out = await subtitles.downloadFromPlex(ratingKey, req.body?.id, base);
+    console.log(`[Subtitles] ${req.session?.user?.name || '?'} downloaded Plex subtitle for ${ratingKey}${out.track ? ` → stream ${out.track.id}` : ' (still processing)'}`);
+    res.json(out);
+  } catch (err) {
+    console.warn(`[Subtitles] Plex download failed for ${ratingKey}:`, err.response?.status || err.message);
+    res.status(err.status || 502).json({ error: err.status ? err.message : 'Could not download subtitle from Plex.' });
+  }
+});
+
+router.get('/subtitles/:roomId/:ratingKey/:streamId', async (req, res) => {
+  const { roomId, ratingKey } = req.params;
+  const streamId = String(req.params.streamId || '').replace(/\.vtt$/, '');
+  if (!/^\d+$/.test(ratingKey) || !/^\d+$/.test(streamId)) return res.status(400).send('Invalid subtitle id');
+  const gRoom = guestRoom(req);
+  if (gRoom !== undefined) {
+    if (!gRoom || gRoom.id !== roomId || String(gRoom.movieKey) !== ratingKey) {
+      return res.status(403).send('Not playing in your room');
+    }
+  }
+  try {
+    const vtt = await subtitles.getVtt(ratingKey, streamId);
+    if (!vtt) return res.status(404).send('Subtitle track not available');
+    res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(vtt);
+  } catch (err) {
+    console.warn(`[Subtitles] fetch failed for ${ratingKey}/${streamId}:`, err.message);
+    res.status(502).send('Could not load subtitle track');
+  }
+});
 
 // ── Thumbnail proxy ────────────────────────────────────────
 router.get('/thumb/:ratingKey', async (req, res) => {

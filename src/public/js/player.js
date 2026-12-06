@@ -204,10 +204,12 @@ function applyState(state) {
   lastKnownState = state;
   if (state.roomType === 'youtube') {
     video.style.display = 'none';
+    resetSubtitles();
     applyYtState(state);
     return;
   }
   if (state.roomType === 'livetv') {
+    resetSubtitles();
     applyLiveTvState(state);
     return;
   }
@@ -219,6 +221,7 @@ function applyState(state) {
 
   if (!state.movieKey) {
     video.style.display = 'none';
+    resetSubtitles();
     noMovie.style.display = 'block';
     titleEl.textContent = state.roomType === 'tv' ? 'No episode selected' : 'No movie selected';
     noMovieText.textContent = state.roomType === 'tv'
@@ -246,6 +249,7 @@ function applyState(state) {
     isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
     currentKey = state.movieKey;
     loadHls(state.movieKey, targetTime, state.playing);
+    loadSubtitlesFor(state.movieKey);
     return;
   }
 
@@ -388,6 +392,7 @@ function loadHls(ratingKey, targetTime, shouldPlay) {
     hlsInstance.attachMedia(video);
     hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
       video.currentTime = targetTime;
+      if (subTrackEl?.track) subTrackEl.track.mode = 'showing';
       if (shouldPlay) {
         video.play().then(() => {
           hidePlayOverlay();
@@ -877,6 +882,9 @@ document.addEventListener('keydown', e => {
   if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
 
   if (e.key === 'Escape') {
+    if (ccMenu && ccMenu.style.display !== 'none') {
+      e.preventDefault(); setCcMenu(false); return;
+    }
     if (shortcutsModal && shortcutsModal.style.display !== 'none') {
       e.preventDefault(); setShortcutsModal(false); return;
     }
@@ -920,7 +928,425 @@ document.addEventListener('keydown', e => {
     else collapseSidebar();
   } else if (key === 't') {
     e.preventDefault(); toggleTheaterMode();
+  } else if (key === 'v') {
+    if ((roomType === 'movie' || roomType === 'tv') && currentKey) {
+      e.preventDefault(); toggleSubtitlesShortcut();
+    }
   }
+});
+
+// ── Per-viewer subtitles (100% local to this browser, never synced) ──────────
+const SUB_KEY_ON   = 'pd-sub-on';
+const SUB_KEY_LANG = 'pd-sub-lang';
+const SUB_KEY_SIZE = 'pd-sub-size';
+const SUB_KEY_BG   = 'pd-sub-bg';
+
+const ccBtn        = document.getElementById('cc-btn');
+const sidebarCcBtn = document.getElementById('sidebar-cc-btn');
+const ccMenu       = document.getElementById('cc-menu');
+const ccTracksEl      = document.getElementById('cc-tracks');
+const ccFileEl        = document.getElementById('cc-file');
+const ccOffsetVal     = document.getElementById('cc-offset-val');
+const ccPlexSearchBox = document.getElementById('cc-plex-search');
+const ccSearchToggle  = document.getElementById('cc-search-toggle');
+const ccSearchPanel   = document.getElementById('cc-search-panel');
+const ccSearchLang    = document.getElementById('cc-search-lang');
+const ccSearchQ       = document.getElementById('cc-search-q');
+const ccSearchGo      = document.getElementById('cc-search-go');
+const ccSearchResults = document.getElementById('cc-search-results');
+
+let subMovieKey    = null;
+let subTracks      = [];       // from /api/stream/subtitles/:roomId/:ratingKey
+let subCanSearch   = false;
+let subSearchLangs = [];
+let subActiveId    = null;     // track id | 'local' | null (off)
+let subLastId      = null;     // remembered within this title for quick V toggle
+let subLocalLabel  = null;     // filename if a local .srt/.vtt is loaded
+let subLocalUrl    = null;     // Blob URL for local subtitle file
+let subOffsetSec   = 0;        // local timing nudge in seconds
+let subTrackEl     = null;     // active <track> element attached to <video>
+
+function readSubPref(key, fallback) {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+}
+function writeSubPref(key, val) {
+  try { if (val == null) localStorage.removeItem(key); else localStorage.setItem(key, String(val)); } catch {}
+}
+
+let subSize = ['sm', 'md', 'lg'].includes(readSubPref(SUB_KEY_SIZE, 'md')) ? readSubPref(SUB_KEY_SIZE, 'md') : 'md';
+let subBg   = ['none', 'dim', 'solid'].includes(readSubPref(SUB_KEY_BG, 'dim')) ? readSubPref(SUB_KEY_BG, 'dim') : 'dim';
+
+function applySubAppearance() {
+  video.dataset.subSize = subSize;
+  video.dataset.subBg = subBg;
+  document.querySelectorAll('#cc-size-group button').forEach(b => b.classList.toggle('on', b.dataset.subSize === subSize));
+  document.querySelectorAll('#cc-bg-group button').forEach(b => b.classList.toggle('on', b.dataset.subBg === subBg));
+}
+applySubAppearance();
+
+function setCcMenu(open) {
+  if (!ccMenu) return;
+  ccMenu.style.display = open ? 'flex' : 'none';
+  ccBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function updateCcButtons() {
+  const show = (roomType === 'movie' || roomType === 'tv') && !!subMovieKey;
+  if (ccBtn) {
+    ccBtn.style.display = show ? 'inline-flex' : 'none';
+    ccBtn.classList.toggle('is-active', !!subActiveId);
+  }
+  if (sidebarCcBtn) {
+    sidebarCcBtn.style.display = show ? 'block' : 'none';
+    sidebarCcBtn.classList.toggle('is-active', !!subActiveId);
+    const activeTrack = subActiveId === 'local'
+      ? { label: subLocalLabel || 'Local file' }
+      : subTracks.find(t => t.id === subActiveId);
+    sidebarCcBtn.textContent = activeTrack ? `CC · ${activeTrack.label}` : 'CC · Off';
+  }
+  if (ccOffsetVal) {
+    ccOffsetVal.textContent = `${subOffsetSec > 0 ? '+' : ''}${subOffsetSec.toFixed(1)}s`;
+  }
+}
+
+function clearVideoTracks() {
+  if (subTrackEl) { subTrackEl.remove(); subTrackEl = null; }
+  video.querySelectorAll('track[data-pd-sub]').forEach(t => t.remove());
+  for (let i = 0; i < video.textTracks.length; i++) {
+    video.textTracks[i].mode = 'disabled';
+  }
+}
+
+function applyCueOffset(textTrack) {
+  const cues = textTrack?.cues;
+  if (!cues) return;
+  for (let i = 0; i < cues.length; i++) {
+    const c = cues[i];
+    if (c._origStart == null) { c._origStart = c.startTime; c._origEnd = c.endTime; }
+    const start = Math.max(0, c._origStart + subOffsetSec);
+    const end = Math.max(start + 0.05, c._origEnd + subOffsetSec);
+    c.startTime = start;
+    c.endTime = end;
+  }
+}
+
+function attachSubtitleTrack({ src, label, srclang }) {
+  clearVideoTracks();
+  const el = document.createElement('track');
+  el.kind = 'subtitles';
+  el.label = label || 'Subtitles';
+  if (srclang) el.srclang = srclang;
+  el.src = src;
+  el.default = true;
+  el.dataset.pdSub = '1';
+  el.addEventListener('load', () => {
+    if (el !== subTrackEl) return;
+    if (el.track) {
+      el.track.mode = 'showing';
+      applyCueOffset(el.track);
+    }
+  });
+  video.appendChild(el);
+  subTrackEl = el;
+  if (el.track) el.track.mode = 'showing';
+}
+
+function selectSubtitle(id, { persist = true } = {}) {
+  if (!id) {
+    subActiveId = null;
+    clearVideoTracks();
+    if (persist) writeSubPref(SUB_KEY_ON, '0');
+    updateCcButtons();
+    renderCcTracks();
+    return;
+  }
+  if (id === 'local' && subLocalUrl) {
+    subActiveId = 'local';
+    subLastId = 'local';
+    attachSubtitleTrack({ src: subLocalUrl, label: subLocalLabel || 'Local subtitles', srclang: 'en' });
+    updateCcButtons();
+    renderCcTracks();
+    return;
+  }
+  const t = subTracks.find(x => x.id === id && x.supported && x.url);
+  if (!t) return;
+  subActiveId = t.id;
+  subLastId = t.id;
+  if (persist) {
+    writeSubPref(SUB_KEY_ON, '1');
+    if (t.languageCode) writeSubPref(SUB_KEY_LANG, t.languageCode);
+  }
+  attachSubtitleTrack({ src: t.url, label: t.label, srclang: t.languageCode || '' });
+  updateCcButtons();
+  renderCcTracks();
+}
+
+function pickPreferredTrack(tracks) {
+  const supported = tracks.filter(t => t.supported && t.url);
+  if (!supported.length) return null;
+  const prefLang = readSubPref(SUB_KEY_LANG, '');
+  if (prefLang) {
+    const exact = supported.find(t => t.languageCode === prefLang && !t.forced)
+      || supported.find(t => t.languageCode === prefLang);
+    if (exact) return exact;
+  }
+  return supported.find(t => t.default && !t.forced) || supported.find(t => !t.forced) || supported[0];
+}
+
+function renderCcTracks() {
+  if (!ccTracksEl) return;
+  const rows = [];
+  rows.push(`<button type="button" class="cc-opt${!subActiveId ? ' on' : ''}" data-sub-id=""><span>Off</span>${!subActiveId ? '<span class="cc-check">✓</span>' : ''}</button>`);
+  if (subLocalUrl) {
+    rows.push(`<button type="button" class="cc-opt${subActiveId === 'local' ? ' on' : ''}" data-sub-id="local"><span>${esc(subLocalLabel || 'Local file')} <em class="cc-tag">Local</em></span>${subActiveId === 'local' ? '<span class="cc-check">✓</span>' : ''}</button>`);
+  }
+  const supported = subTracks.filter(t => t.supported);
+  const unsupported = subTracks.filter(t => !t.supported);
+  for (const t of supported) {
+    const badges = [t.sdh ? 'SDH' : null, t.forced ? 'Forced' : null].filter(Boolean)
+      .map(b => `<em class="cc-tag">${b}</em>`).join('');
+    rows.push(`<button type="button" class="cc-opt${subActiveId === t.id ? ' on' : ''}" data-sub-id="${esc(t.id)}"><span>${esc(t.label)}${badges}</span>${subActiveId === t.id ? '<span class="cc-check">✓</span>' : ''}</button>`);
+  }
+  if (!supported.length && !subLocalUrl) {
+    rows.push(`<div class="cc-empty">${unsupported.length ? 'No text subtitles on this title — only image-based tracks (PGS/VOBSUB) were found.' : 'No subtitle tracks found in Plex for this title.'}</div>`);
+  }
+  if (unsupported.length) {
+    rows.push(`<div class="cc-note">Image subtitles (${unsupported.slice(0, 3).map(t => esc(t.codec.toUpperCase())).join(', ')}) can’t be toggled per viewer — load a local .srt/.vtt below or add SRT subs in Plex.</div>`);
+  }
+  ccTracksEl.innerHTML = rows.join('');
+}
+
+function resetSubtitles() {
+  subMovieKey = null;
+  subTracks = [];
+  subCanSearch = false;
+  subActiveId = null;
+  subLastId = null;
+  subOffsetSec = 0;
+  if (subLocalUrl) { URL.revokeObjectURL(subLocalUrl); subLocalUrl = null; subLocalLabel = null; }
+  if (ccPlexSearchBox) ccPlexSearchBox.style.display = 'none';
+  if (ccSearchPanel) ccSearchPanel.style.display = 'none';
+  if (ccSearchResults) ccSearchResults.innerHTML = '';
+  if (ccSearchQ) ccSearchQ.value = '';
+  clearVideoTracks();
+  setCcMenu(false);
+  updateCcButtons();
+}
+
+const LANG3_TO_2 = { eng: 'en', spa: 'es', fra: 'fr', fre: 'fr', deu: 'de', ger: 'de', ita: 'it', por: 'pt', jpn: 'ja', kor: 'ko', zho: 'zh', chi: 'zh', rus: 'ru', nld: 'nl', dut: 'nl', pol: 'pl', swe: 'sv', ara: 'ar', hin: 'hi', tur: 'tr' };
+
+function syncSubSearchUi() {
+  if (!ccPlexSearchBox) return;
+  ccPlexSearchBox.style.display = subCanSearch ? 'flex' : 'none';
+  if (subCanSearch && ccSearchLang && subSearchLangs.length && !ccSearchLang.options.length) {
+    ccSearchLang.innerHTML = subSearchLangs.map(l => `<option value="${esc(l.code)}">${esc(l.label)}</option>`).join('');
+    const pref = readSubPref(SUB_KEY_LANG, '');
+    const code = LANG3_TO_2[pref] || (subSearchLangs.some(l => l.code === pref) ? pref : 'en');
+    ccSearchLang.value = code;
+  }
+}
+
+async function loadSubtitlesFor(ratingKey) {
+  resetSubtitles();
+  if (!ratingKey || (roomType !== 'movie' && roomType !== 'tv')) return;
+  subMovieKey = String(ratingKey);
+  updateCcButtons();
+  if (ccTracksEl) ccTracksEl.innerHTML = '<div class="cc-empty">Checking subtitle tracks…</div>';
+  try {
+    const res = await fetch(`/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(ratingKey)}`);
+    const data = res.ok ? await res.json() : { tracks: [] };
+    if (subMovieKey !== String(ratingKey)) return; // title changed while loading
+    subTracks = Array.isArray(data.tracks) ? data.tracks : [];
+    subCanSearch = !!data.canSearch;
+    if (Array.isArray(data.languages)) subSearchLangs = data.languages;
+    syncSubSearchUi();
+    renderCcTracks();
+    // Only auto-enable if THIS viewer opted into subtitles in their own browser
+    if (readSubPref(SUB_KEY_ON, '0') === '1') {
+      const pick = pickPreferredTrack(subTracks);
+      if (pick) selectSubtitle(pick.id, { persist: false });
+    }
+    updateCcButtons();
+  } catch {
+    if (subMovieKey === String(ratingKey)) { subTracks = []; renderCcTracks(); updateCcButtons(); }
+  }
+}
+
+function toggleSubtitlesShortcut() {
+  if (subActiveId) {
+    selectSubtitle(null);
+    showNotif('CC: Off');
+    return;
+  }
+  const targetId = subLastId || pickPreferredTrack(subTracks)?.id || null;
+  if (targetId) {
+    selectSubtitle(targetId);
+    const label = targetId === 'local' ? (subLocalLabel || 'Local file') : subTracks.find(t => t.id === targetId)?.label;
+    showNotif(`CC: ${label || 'On'}`);
+  } else {
+    setCcMenu(true);
+  }
+}
+
+// Client-side SRT -> WebVTT helper for loading a local .srt/.vtt file strictly in this browser
+function clientSrtToVtt(raw) {
+  const text = String(raw || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+  if (/^WEBVTT\b/.test(text)) return text + '\n';
+  const blocks = text.split(/\n{2,}/);
+  const cues = [];
+  for (const b of blocks) {
+    const lines = b.split('\n');
+    const ti = lines.findIndex(l => l.includes('-->'));
+    if (ti < 0) continue;
+    const timing = lines[ti].replace(/(\d{1,2}:\d{2}:\d{2}),(\d{1,3})/g, '$1.$2').replace(/\s+X\d+:\d+.*$/, '');
+    const body = lines.slice(ti + 1).join('\n').replace(/\{\\[^}]*\}/g, '').replace(/<\/?font\b[^>]*>/gi, '').trim();
+    if (body) cues.push(`${timing}\n${body}`);
+  }
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+ccBtn?.addEventListener('click', e => {
+  e.stopPropagation();
+  setCcMenu(ccMenu.style.display === 'none');
+});
+sidebarCcBtn?.addEventListener('click', e => {
+  e.stopPropagation();
+  setCcMenu(ccMenu.style.display === 'none');
+});
+document.getElementById('cc-close')?.addEventListener('click', () => setCcMenu(false));
+document.addEventListener('click', e => {
+  if (!ccMenu || ccMenu.style.display === 'none') return;
+  if (!ccMenu.contains(e.target) && e.target !== ccBtn && e.target !== sidebarCcBtn) setCcMenu(false);
+});
+
+ccTracksEl?.addEventListener('click', e => {
+  const b = e.target.closest('[data-sub-id]');
+  if (!b) return;
+  selectSubtitle(b.dataset.subId || null);
+});
+
+document.getElementById('cc-size-group')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-sub-size]');
+  if (!b) return;
+  subSize = b.dataset.subSize;
+  writeSubPref(SUB_KEY_SIZE, subSize);
+  applySubAppearance();
+});
+
+document.getElementById('cc-bg-group')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-sub-bg]');
+  if (!b) return;
+  subBg = b.dataset.subBg;
+  writeSubPref(SUB_KEY_BG, subBg);
+  applySubAppearance();
+});
+
+function nudgeSubOffset(delta) {
+  subOffsetSec = delta === 0 ? 0 : Math.max(-30, Math.min(30, Math.round((subOffsetSec + delta) * 10) / 10));
+  if (subTrackEl?.track) applyCueOffset(subTrackEl.track);
+  updateCcButtons();
+}
+document.getElementById('cc-offset-minus')?.addEventListener('click', () => nudgeSubOffset(-0.5));
+document.getElementById('cc-offset-plus')?.addEventListener('click', () => nudgeSubOffset(0.5));
+document.getElementById('cc-offset-val')?.addEventListener('click', () => nudgeSubOffset(0));
+
+document.getElementById('cc-load-local')?.addEventListener('click', () => ccFileEl?.click());
+
+// ── Plex on-demand subtitle search & download ──────────────
+async function runPlexSubSearch() {
+  if (!subMovieKey || !subCanSearch || !ccSearchResults) return;
+  const key = subMovieKey;
+  const lang = ccSearchLang?.value || 'en';
+  const q = ccSearchQ?.value.trim() || '';
+  if (ccSearchGo) { ccSearchGo.disabled = true; ccSearchGo.textContent = '…'; }
+  ccSearchResults.innerHTML = '<div class="cc-empty">Searching Plex (OpenSubtitles)…</div>';
+  try {
+    const params = new URLSearchParams({ language: lang });
+    if (q) params.set('q', q);
+    const res = await fetch(`/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(key)}/search?${params}`);
+    const data = await res.json().catch(() => ({}));
+    if (subMovieKey !== key) return;
+    if (!res.ok) throw new Error(data.error || 'Search failed');
+    const list = Array.isArray(data.results) ? data.results : [];
+    if (!list.length) {
+      ccSearchResults.innerHTML = '<div class="cc-empty">No subtitles found for that language. Try a different language or title filter.</div>';
+      return;
+    }
+    ccSearchResults.innerHTML = list.map(r => {
+      const tags = [
+        r.perfectMatch ? '<em class="cc-tag cc-tag-ok">Match</em>' : '',
+        r.sdh ? '<em class="cc-tag">SDH</em>' : '',
+        r.forced ? '<em class="cc-tag">Forced</em>' : '',
+        `<em class="cc-tag">${esc(r.codec.toUpperCase())}</em>`,
+      ].filter(Boolean).join('');
+      return `<button type="button" class="cc-search-item" data-cand-id="${esc(r.id)}" title="${esc(r.title)}">
+        <span class="cc-search-title">${esc(r.title)}</span>
+        <span class="cc-search-meta">${tags}</span>
+      </button>`;
+    }).join('');
+  } catch (err) {
+    if (subMovieKey === key) ccSearchResults.innerHTML = `<div class="cc-empty">${esc(err.message)}</div>`;
+  } finally {
+    if (ccSearchGo) { ccSearchGo.disabled = false; ccSearchGo.textContent = 'Search'; }
+  }
+}
+
+ccSearchToggle?.addEventListener('click', () => {
+  if (!ccSearchPanel) return;
+  const opening = ccSearchPanel.style.display === 'none';
+  ccSearchPanel.style.display = opening ? 'flex' : 'none';
+  if (opening && ccSearchResults && !ccSearchResults.children.length) runPlexSubSearch();
+});
+ccSearchGo?.addEventListener('click', runPlexSubSearch);
+ccSearchLang?.addEventListener('change', runPlexSubSearch);
+ccSearchQ?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runPlexSubSearch(); } });
+
+ccSearchResults?.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-cand-id]');
+  if (!btn || !subMovieKey || btn.disabled) return;
+  const key = subMovieKey;
+  const origHtml = btn.innerHTML;
+  ccSearchResults.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  btn.innerHTML = '<span class="cc-search-title">Downloading from Plex…</span>';
+  try {
+    const res = await fetch(`/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(key)}/download`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: btn.dataset.candId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (subMovieKey !== key) return;
+    if (!res.ok) throw new Error(data.error || 'Download failed');
+    if (Array.isArray(data.tracks)) subTracks = data.tracks;
+    renderCcTracks();
+    if (data.track?.id) {
+      selectSubtitle(data.track.id);
+      if (ccSearchPanel) ccSearchPanel.style.display = 'none';
+      showNotif(`CC: Enabled ${data.track.label}`);
+    } else {
+      ccSearchResults.innerHTML = '<div class="cc-empty">Plex is still downloading that subtitle — close and reopen CC in a few seconds, or try another result.</div>';
+    }
+  } catch (err) {
+    if (subMovieKey === key) {
+      btn.innerHTML = origHtml;
+      ccSearchResults.querySelectorAll('button').forEach(b => { b.disabled = false; });
+      showNotif(`⚠️ ${err.message}`);
+    }
+  }
+});
+ccFileEl?.addEventListener('change', async () => {
+  const file = ccFileEl.files?.[0];
+  ccFileEl.value = '';
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { showNotif('⚠️ Subtitle file must be under 5 MB'); return; }
+  const text = await file.text();
+  const vtt = clientSrtToVtt(text);
+  if (subLocalUrl) URL.revokeObjectURL(subLocalUrl);
+  subLocalUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+  subLocalLabel = file.name.slice(0, 36);
+  subOffsetSec = 0;
+  selectSubtitle('local', { persist: false });
+  showNotif(`CC: Loaded ${subLocalLabel}`);
 });
 
 /** Lay the labels over the tiles: the picture is letterboxed inside the <video> box (object-fit: contain). */

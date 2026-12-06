@@ -71,6 +71,10 @@ const DEFS = [
     options: sel(['all', 'Everyone (including guests)'], ['plex', 'Plex users only'], ['off', 'Off']),
     label: 'Image uploads in chat', description: 'Who can paste or upload their own pictures into chat. Images are resized, stripped of hidden data such as location, only shown to people in that room, and deleted when the room closes.' },
 
+  { id: 'subtitleSearch', group: 'moderation', env: 'SUBTITLE_SEARCH', type: 'select', default: 'all',
+    options: sel(['all', 'Everyone (including guests)'], ['plex', 'Plex users only'], ['off', 'Off']),
+    label: 'On-demand Plex subtitle search', description: 'Who can search and download subtitles from Plex (OpenSubtitles) inside the CC menu. Subtitles are saved to Plex and turned on only for the viewer who fetched them.' },
+
   // ── Live TV source ──
   { id: 'hdhrIp', group: 'tuner', env: 'HDHR_IP', type: 'text', default: '', maxLength: 253, placeholder: '192.168.1.115',
     label: 'HDHomeRun address', description: "Network address of your HDHomeRun tuner. Leave empty to tune through Plex's DVR instead.",

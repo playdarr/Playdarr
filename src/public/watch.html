@@ -23,6 +23,7 @@
       <button id="vote-btn" class="btn-choose-movie" style="display:none">🗳 Movie vote</button>
       <button id="choose-episode-btn" class="btn-choose-movie" style="display:none">📺 Choose Episode</button>
       <button id="choose-channel-btn" class="btn-choose-movie" style="display:none">📡 Change Channel</button>
+      <button id="sidebar-cc-btn" class="btn-subtitles-sidebar" type="button" style="display:none" title="Personal subtitles — only shown on your screen (V)">CC · Off</button>
 
       <!-- Live TV info (shown for livetv rooms) -->
       <div id="livetv-info" style="display:none">
@@ -245,6 +246,57 @@
       <!-- Go live (livetv host, only while behind live) — same rule and action as the sidebar button -->
       <button id="livetv-golive-player" class="golive-player" type="button" style="display:none">● Go live</button>
 
+      <!-- Per-viewer subtitles (Movie / TV rooms only — strictly local to your screen, shortcut V) -->
+      <button id="cc-btn" class="cc-btn" type="button" style="display:none" title="Subtitles — only for you (V)" aria-label="Subtitles" aria-expanded="false">CC</button>
+      <div id="cc-menu" class="cc-menu" style="display:none" role="dialog" aria-label="Subtitle settings">
+        <div class="cc-head">
+          <span>Subtitles <em>only for you</em></span>
+          <button id="cc-close" class="cc-close" type="button" title="Close">✕</button>
+        </div>
+        <div id="cc-tracks" class="cc-tracks"></div>
+        <div class="cc-section">
+          <div class="cc-row">
+            <span class="cc-label">Size</span>
+            <div class="cc-seg" id="cc-size-group">
+              <button type="button" data-sub-size="sm">S</button>
+              <button type="button" data-sub-size="md">M</button>
+              <button type="button" data-sub-size="lg">L</button>
+            </div>
+          </div>
+          <div class="cc-row">
+            <span class="cc-label">Background</span>
+            <div class="cc-seg" id="cc-bg-group">
+              <button type="button" data-sub-bg="none">None</button>
+              <button type="button" data-sub-bg="dim">Dim</button>
+              <button type="button" data-sub-bg="solid">Solid</button>
+            </div>
+          </div>
+          <div class="cc-row">
+            <span class="cc-label">Timing</span>
+            <div class="cc-seg">
+              <button type="button" id="cc-offset-minus" title="Earlier by 0.5s">-0.5s</button>
+              <button type="button" id="cc-offset-val" title="Reset timing to 0.0s">0.0s</button>
+              <button type="button" id="cc-offset-plus" title="Later by 0.5s">+0.5s</button>
+            </div>
+          </div>
+        </div>
+        <div class="cc-footer">
+          <div id="cc-plex-search" class="cc-search-box" style="display:none">
+            <button type="button" id="cc-search-toggle" class="cc-local-btn">🔍 Search Plex for subtitles…</button>
+            <div id="cc-search-panel" class="cc-search-panel" style="display:none">
+              <div class="cc-search-controls">
+                <select id="cc-search-lang" class="cc-search-select" aria-label="Subtitle language"></select>
+                <button type="button" id="cc-search-go" class="cc-search-go">Search</button>
+              </div>
+              <input id="cc-search-q" class="cc-search-input" type="text" maxlength="80" placeholder="Optional title filter…" autocomplete="off">
+              <div id="cc-search-results" class="cc-search-results"></div>
+            </div>
+          </div>
+          <input id="cc-file" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain" hidden>
+          <button type="button" id="cc-load-local" class="cc-local-btn">Load local .srt / .vtt…</button>
+        </div>
+      </div>
+
       <!-- Theater mode (full-bleed player, shortcut T) -->
       <button id="theater-btn" class="theater-btn" type="button" title="Theater mode (T)" aria-label="Theater mode" aria-pressed="false">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="6" y1="15.5" x2="18" y2="15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -363,6 +415,7 @@
         <div class="shortcut-row"><span>Mute / Unmute</span><span class="shortcut-keys"><kbd>M</kbd></span></div>
         <div class="shortcut-row"><span>Fullscreen</span><span class="shortcut-keys"><kbd>F</kbd></span></div>
         <div class="shortcut-row"><span>Toggle chat sidebar</span><span class="shortcut-keys"><kbd>C</kbd></span></div>
+        <div class="shortcut-row"><span>Toggle personal subtitles</span><span class="shortcut-keys"><kbd>V</kbd></span></div>
         <div class="shortcut-row"><span>Theater mode</span><span class="shortcut-keys"><kbd>T</kbd></span></div>
         <div class="shortcut-row"><span>Switch split-view audio</span><span class="shortcut-keys"><kbd>1</kbd> – <kbd>4</kbd></span></div>
         <div class="shortcut-row"><span>Show / hide this guide</span><span class="shortcut-keys"><kbd>?</kbd></span></div>

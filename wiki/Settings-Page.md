@@ -63,6 +63,7 @@ The **secrets** (Plex token, channel guide token, session secret) show only **Co
 | Giphy API key (read-only) | `GIPHY_API_KEY` | After a restart (`.env` only) |
 | GIF content rating | `GIPHY_RATING` | Immediately |
 | Image uploads in chat | `CHAT_UPLOADS` | Immediately |
+| On-demand Plex subtitle search | `SUBTITLE_SEARCH` | Immediately |
 | HDHomeRun address | `HDHR_IP` | Next tune |
 | HDHomeRun port | `HDHR_PORT` | Next tune |
 | Live TV source | `LIVETV_SOURCE` | Next tune |

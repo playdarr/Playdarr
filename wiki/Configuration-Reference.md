@@ -32,6 +32,7 @@ docker compose up -d --force-recreate
 | `GIPHY_API_KEY` | — | Turns on GIFs in chat. Create an app at developers.giphy.com and choose **API** (not SDK). A new key is a rate-limited beta key (about 100 calls an hour; Playdarr caches searches for 10 minutes); apply for a production key if that's not enough |
 | `GIPHY_RATING` | `pg-13` | Most mature GIFs allowed: `g`, `pg`, `pg-13` or `r` |
 | `CHAT_UPLOADS` | `all` | Who may paste/upload images in chat: `all` (guests too), `plex` (signed-in Plex users) or `off` |
+| `SUBTITLE_SEARCH` | `all` | Who may search and download on-demand subtitles via Plex (OpenSubtitles) in the CC menu: `all` (guests too), `plex` (signed-in Plex users) or `off` |
 | `DATA_PATH` | `/data` | Where Playdarr stores sessions, schedules, webhooks, people and recordings. In Docker this is the `sessions` volume |
 
 ## Room types

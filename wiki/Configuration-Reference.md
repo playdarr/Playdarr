@@ -42,11 +42,13 @@ docker compose up -d --force-recreate
 | `ROOM_TYPE_MOVIE` | `true` | Movie rooms |
 | `ROOM_TYPE_TV` | `true` | TV show rooms |
 | `ROOM_TYPE_YOUTUBE` | `true` | YouTube rooms |
-| `ROOM_TYPE_LIVETV` | `false` | Live TV rooms (needs the Live TV settings below) |
+| `ROOM_TYPE_LIVETV` | `false` | Live TV rooms (**Plex only** — automatically disabled with Jellyfin/Emby; needs the Live TV settings below) |
 
 Set a type to `false` to hide it from the lobby (and from the *Recently added* strip).
 
-## Live TV
+## Live TV (Plex only)
+
+> **Plex only:** Live TV rooms are only supported with Plex (`MEDIA_SERVER=plex`). These settings are ignored and Live TV rooms are disabled when using Jellyfin or Emby.
 
 See [Live TV Administration](Live-TV-Administration) for what these mean in practice.
 

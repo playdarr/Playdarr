@@ -45,7 +45,9 @@ async function loadHealth() {
     const h = await api('GET', '/api/admin/health');
     const tunerClass = h.liveTv.inUse >= h.liveTv.max && h.liveTv.max > 0 ? 'warn' : (h.liveTv.inUse > 0 ? 'ok' : '');
     const bufClass = h.totals.buffering > 0 ? 'warn' : (h.totals.viewers > 0 ? 'ok' : '');
-    const liveSub = !h.liveTv.enabled ? 'Live TV turned off'
+    const isPlex = !h.server.provider || h.server.provider === 'plex';
+    const liveSub = !isPlex ? 'Live TV rooms are only supported with Plex'
+      : !h.liveTv.enabled ? 'Live TV turned off'
       : h.liveTv.hdhrEnabled
         ? (h.liveTv.vaapiDevice ? `HDHR · ${h.liveTv.vaapiDevice}` : (h.liveTv.vaapiRequested ? 'HDHR · VAAPI unavailable (x264)' : 'HDHR · x264 CPU'))
         : 'Plex DVR source';
@@ -58,23 +60,23 @@ async function loadHealth() {
       </div>
       <div class="health-card">
         <div class="health-label">Live TV Tuners</div>
-        <div class="health-val ${tunerClass}">${h.liveTv.enabled ? `${h.liveTv.inUse} / ${h.liveTv.max}` : 'Off'}</div>
+        <div class="health-val ${tunerClass}">${!isPlex ? 'Plex only' : (h.liveTv.enabled ? `${h.liveTv.inUse} / ${h.liveTv.max}` : 'Off')}</div>
         <div class="health-sub">${esc(liveSub)}</div>
       </div>
       <div class="health-card">
         <div class="health-label">DVR Disk</div>
         <div class="health-val">${esc(fmtBytes(h.liveTv.dvrDiskBytes))}</div>
-        <div class="health-sub">Rolling 1 h buffer across Live TV rooms</div>
+        <div class="health-sub">${isPlex ? 'Rolling 1 h buffer across Live TV rooms' : 'Live TV is Plex only'}</div>
       </div>
       <div class="health-card">
-        <div class="health-label">Plex Transcodes</div>
+        <div class="health-label">${esc(h.server.providerName || 'Plex')} Transcodes</div>
         <div class="health-val">${h.stream.activeTranscodes} active</div>
         <div class="health-sub">${h.stream.cachedManifests} cached manifest${h.stream.cachedManifests === 1 ? '' : 's'}</div>
       </div>
       <div class="health-card">
         <div class="health-label">Server</div>
         <div class="health-val">Up ${esc(fmtUptime(h.server.uptimeSec))}</div>
-        <div class="health-sub">RSS ${esc(fmtBytes(h.server.rssBytes))} · v${esc(h.server.version)} · ${esc(h.server.node)}</div>
+        <div class="health-sub">${esc(h.server.providerName || 'Plex')} · RSS ${esc(fmtBytes(h.server.rssBytes))} · v${esc(h.server.version)}</div>
       </div>`;
 
     const active = h.rooms.filter(r => r.viewerCount > 0 || (r.liveTv && r.liveTv.slots > 0));

@@ -9,6 +9,7 @@ const sync     = require('../sync');
 const settings = require('../settings');
 const emojis   = require('../emojis');
 const stream   = require('./stream');
+const provider = require('../providers');
 const pkg      = require('../../package.json');
 const { onlineUserIds } = sync;
 const { sanitizeText } = require('../sanitize');
@@ -168,6 +169,8 @@ router.get('/health', (req, res) => {
   const mem = process.memoryUsage();
   res.json({
     server: {
+      provider: provider.type,
+      providerName: provider.name,
       version: pkg.version,
       node: process.version,
       uptimeSec: Math.floor(process.uptime()),

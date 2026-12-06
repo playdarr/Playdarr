@@ -1,16 +1,12 @@
 'use strict';
 
 const axios = require('axios');
-const provider = require('./providers');
 
 const PLEX_HOST        = process.env.LIVETV_PLEX_HOST || process.env.PLEX_URL || '';
 const PLEX_TOKEN       = process.env.LIVETV_PLEX_TOKEN || process.env.PLEX_TOKEN || '';
 const CLIENT_ID        = 'playdarr-app';
 const GUIDE_TTL_MS       = 300_000; // 5 min — channel lineup is stable
 const NOW_PLAYING_TTL_MS = 120_000; // 2 min — refresh program info frequently
-
-let providerGuideCache = { at: 0, data: null };
-let providerGuidePending = null;
 
 let channelsCache     = null;
 let channelsFetchedAt = 0;
@@ -151,19 +147,6 @@ async function tuneChannel(channelId, clientId = CLIENT_ID) {
 }
 
 async function getGuide() {
-  // When using Jellyfin or Emby (and no separate Plex guide host is set), fetch the EPG from that server
-  if (provider.type !== 'plex' && !process.env.LIVETV_PLEX_HOST && typeof provider.getLiveTvGuide === 'function') {
-    const now = Date.now();
-    if (providerGuideCache.data && now - providerGuideCache.at < 60_000) return providerGuideCache.data;
-    if (!providerGuidePending) {
-      providerGuidePending = provider.getLiveTvGuide()
-        .then(data => { providerGuideCache = { at: Date.now(), data }; return data; })
-        .catch(err => { console.error(`[LiveTV/${provider.name}] guide error:`, err.message); return providerGuideCache.data || { channels: [] }; })
-        .finally(() => { providerGuidePending = null; });
-    }
-    return providerGuidePending;
-  }
-
   const now     = Date.now();
   const headers = buildHeaders();
 

@@ -29,10 +29,10 @@ const GROUPS = [
   { id: 'rooms', title: 'Room types', blurb: 'Which kinds of rooms people can start from the lobby. Rooms that are already open keep running.' },
   { id: 'scheduling', title: 'Scheduling' },
   { id: 'moderation', title: 'Chat & moderation', blurb: 'Offensive words are masked in chat (****), and names or room names containing them are refused. Changes apply straight away.' },
-  { id: 'tuner', title: 'Live TV · source', blurb: 'Where Live TV video and the channel guide come from.' },
-  { id: 'capacity', title: 'Live TV · capacity & playback', blurb: 'Keep Live TV within what your tuners and server can handle.' },
-  { id: 'quality', title: 'Live TV · picture quality' },
-  { id: 'hardware', title: 'Live TV · hardware encoding', blurb: 'Encode on a graphics chip instead of the CPU (Linux only).' },
+  { id: 'tuner', title: 'Live TV · source (Plex only)', blurb: 'Live TV rooms are only supported with Plex. Where Live TV video and the channel guide come from.' },
+  { id: 'capacity', title: 'Live TV · capacity & playback (Plex only)', blurb: 'Keep Live TV within what your tuners and server can handle.' },
+  { id: 'quality', title: 'Live TV · picture quality (Plex only)' },
+  { id: 'hardware', title: 'Live TV · hardware encoding (Plex only)', blurb: 'Encode on a graphics chip instead of the CPU (Linux only).' },
   { id: 'server', title: 'Server connection', blurb: 'These are read-only here. Change them in your .env file, then recreate the container.', readOnly: true },
 ];
 
@@ -43,7 +43,7 @@ const DEFS = [
   { id: 'roomMovie',   group: 'rooms', env: 'ROOM_TYPE_MOVIE',   type: 'bool', default: true,  label: 'Movie rooms',   description: 'Let people start rooms that play a movie from your Plex library.' },
   { id: 'roomTv',      group: 'rooms', env: 'ROOM_TYPE_TV',      type: 'bool', default: true,  label: 'TV show rooms', description: 'Let people start rooms that play TV episodes from your Plex library.' },
   { id: 'roomYoutube', group: 'rooms', env: 'ROOM_TYPE_YOUTUBE', type: 'bool', default: true,  label: 'YouTube rooms', description: 'Let people start rooms that watch a YouTube video together.' },
-  { id: 'roomLivetv',  group: 'rooms', env: 'ROOM_TYPE_LIVETV',  type: 'bool', default: false, label: 'Live TV rooms', description: 'Let people watch live channels together. Needs an HDHomeRun tuner (or Plex DVR) and a Plex channel guide.' },
+  { id: 'roomLivetv',  group: 'rooms', env: 'ROOM_TYPE_LIVETV',  type: 'bool', default: false, plexOnly: true, label: 'Live TV rooms', description: 'Plex only. Let people watch live channels together. Needs Plex, an HDHomeRun tuner (or Plex DVR) and a Plex channel guide.' },
 
   // ── Scheduling ──
   { id: 'defaultTimezone', group: 'scheduling', env: 'DEFAULT_TIMEZONE', type: 'text', default: '', maxLength: 60, placeholder: 'America/New_York',
@@ -222,10 +222,16 @@ function safeUrl(v) {
   try { const u = new URL(v); return `${u.protocol}//${u.host}${u.pathname === '/' ? '' : u.pathname}`; } catch { return v; }
 }
 
+const PLEX_ONLY_GROUPS = new Set(['tuner', 'capacity', 'quality', 'hardware']);
+const isPlexOnly = d => !!d.plexOnly || PLEX_ONLY_GROUPS.has(d.group);
+const isPlexServer = () => String(process.env.MEDIA_SERVER || 'plex').trim().toLowerCase() === 'plex';
+
 function view(d) {
   const raw = process.env[d.env];
+  const plexOnly = isPlexOnly(d);
+  const unavailable = plexOnly && !isPlexServer();
   const source = lockedByEnv.has(d.id) ? 'env' : (overrides[d.id] !== undefined ? 'ui' : 'default');
-  const base = { id: d.id, label: d.label, description: d.description, type: d.type, source, restart: !!d.restart, advanced: !!d.advanced };
+  const base = { id: d.id, label: d.label, description: d.description, type: d.type, source, restart: !!d.restart, advanced: !!d.advanced, plexOnly, unavailable };
   if (d.type === 'secret') return { ...base, configured: defined(raw), readOnly: true };
   if (d.type === 'info') {
     let value = defined(raw) ? raw : (d.fallback || '');
@@ -233,9 +239,9 @@ function view(d) {
     if (d.boolInfo) value = String(raw).toLowerCase() === 'true' ? 'On' : 'Off';
     return { ...base, value, readOnly: true };
   }
-  const locked = source === 'env';
+  const locked = source === 'env' || unavailable;
   return {
-    ...base, value: parse(d, raw), default: d.default, locked,
+    ...base, value: unavailable && d.id === 'roomLivetv' ? false : parse(d, raw), default: d.default, locked,
     ...(d.options ? { options: d.options } : {}),
     ...(d.min !== undefined ? { min: d.min, max: d.max } : {}), ...(d.step ? { step: d.step } : {}),
     ...(d.unit ? { unit: d.unit } : {}), ...(d.placeholder ? { placeholder: d.placeholder } : {}),
@@ -260,6 +266,7 @@ function fail(message, status = 400) { const e = new Error(message); e.status = 
 function set(id, input) {
   const d = byId.get(id);
   if (!d || !editable(d)) throw fail('Unknown setting', 404);
+  if (isPlexOnly(d) && !isPlexServer()) throw fail('Live TV rooms are only supported with Plex', 409);
   if (lockedByEnv.has(id)) throw fail('This is set in your .env file, so it can’t be changed here', 409);
   const value = normalize(d, input);
   if (value === '' && d.type !== 'bool') return reset(id);

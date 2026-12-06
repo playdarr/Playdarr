@@ -513,57 +513,6 @@ function createEmbyBase({
     await apiPost(`/Items/${encodeURIComponent(itemId)}/RemoteSearch/Subtitles/${encodeURIComponent(candidate.key)}`);
   }
 
-  // ── Live TV Guide (for HDHR Live TV rooms) ───────────────────────────────────
-
-  async function getLiveTvGuide() {
-    const userId = await getServiceUserId();
-    const { data } = await apiGet('/LiveTv/Channels', {
-      UserId: userId,
-      EnableImages: true,
-      AddCurrentProgram: true,
-    });
-    const rawChannels = Array.isArray(data?.Items) ? data.Items : [];
-
-    // Fetch currently airing programs if CurrentProgram wasn't embedded
-    const nowIso = new Date().toISOString();
-    const progByChannel = new Map();
-    const needsPrograms = rawChannels.some(c => !c.CurrentProgram);
-    if (needsPrograms && rawChannels.length) {
-      try {
-        const pRes = await apiGet('/LiveTv/Programs', {
-          UserId: userId,
-          MinEndDate: nowIso,
-          MaxStartDate: nowIso,
-          HasAired: false,
-        });
-        for (const p of (pRes.data?.Items || [])) {
-          if (!p.ChannelId || progByChannel.has(String(p.ChannelId))) continue;
-          const label = p.EpisodeTitle && p.EpisodeTitle !== p.Name ? `${p.Name}: ${p.EpisodeTitle}` : (p.Name || '');
-          progByChannel.set(String(p.ChannelId), label);
-        }
-      } catch (err) {
-        console.warn(`[LiveTV/${name}] program fetch failed:`, err.message);
-      }
-    }
-
-    return {
-      channels: rawChannels.map(ch => {
-        const cp = ch.CurrentProgram;
-        const nowPlaying = cp
-          ? (cp.EpisodeTitle && cp.EpisodeTitle !== cp.Name ? `${cp.Name}: ${cp.EpisodeTitle}` : (cp.Name || ''))
-          : (progByChannel.get(String(ch.Id)) || '');
-        const out = {
-          channelId: String(ch.Id),
-          number: String(ch.Number || ch.ChannelNumber || ''),
-          title: ch.Name || '',
-          thumb: null,
-        };
-        if (nowPlaying) out.nowPlaying = nowPlaying;
-        return out;
-      }).filter(c => c.number),
-    };
-  }
-
   return {
     type,
     name,
@@ -599,7 +548,6 @@ function createEmbyBase({
     fetchSubtitleVtt,
     searchRemoteSubtitles,
     downloadRemoteSubtitle,
-    getLiveTvGuide,
   };
 }
 

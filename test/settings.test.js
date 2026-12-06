@@ -22,6 +22,7 @@ describe('settings', () => {
     savedEnv = { ...process.env };
     process.env.DATA_PATH = tmpDir;
     for (const key of [
+      'MEDIA_SERVER',
       'ROOM_TYPE_MOVIE', 'ROOM_TYPE_TV', 'ROOM_TYPE_YOUTUBE', 'ROOM_TYPE_LIVETV',
       'WORD_FILTER', 'LIVETV_MAX_ROOMS', 'LIVETV_BUFFER_SEC', 'LIVETV_UPSCALE',
       'LIVETV_VIDEO_ARGS', 'DEFAULT_TIMEZONE', 'PLEX_TOKEN',
@@ -122,5 +123,31 @@ describe('settings', () => {
     assert.equal(fired, 2);
     assert.equal(s.get('maxLiveTvRooms').value, 2);
     assert.equal(s.get('maxLiveTvRooms').source, 'default');
+  });
+
+  it('locks Live TV settings and reports Live TV disabled when MEDIA_SERVER is not plex', () => {
+    process.env.MEDIA_SERVER = 'jellyfin';
+    process.env.ROOM_TYPE_LIVETV = 'true';
+    const s = loadSettingsFresh();
+
+    const livetv = s.get('roomLivetv');
+    assert.equal(livetv.plexOnly, true);
+    assert.equal(livetv.unavailable, true);
+    assert.equal(livetv.locked, true);
+    assert.equal(livetv.value, false);
+
+    const maxRooms = s.get('maxLiveTvRooms');
+    assert.equal(maxRooms.plexOnly, true);
+    assert.equal(maxRooms.unavailable, true);
+    assert.equal(maxRooms.locked, true);
+
+    assert.throws(
+      () => s.set('roomLivetv', true),
+      err => err.status === 409 && /only supported with Plex/i.test(err.message),
+    );
+    assert.throws(
+      () => s.set('maxLiveTvRooms', 4),
+      err => err.status === 409 && /only supported with Plex/i.test(err.message),
+    );
   });
 });

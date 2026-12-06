@@ -40,8 +40,8 @@ const GROUPS = [
 // `restart: true` = read once at startup, so a saved change applies after a restart.
 const DEFS = [
   // ── Room types ──
-  { id: 'roomMovie',   group: 'rooms', env: 'ROOM_TYPE_MOVIE',   type: 'bool', default: true,  label: 'Movie rooms',   description: 'Let people start rooms that play a movie from your Plex library.' },
-  { id: 'roomTv',      group: 'rooms', env: 'ROOM_TYPE_TV',      type: 'bool', default: true,  label: 'TV show rooms', description: 'Let people start rooms that play TV episodes from your Plex library.' },
+  { id: 'roomMovie',   group: 'rooms', env: 'ROOM_TYPE_MOVIE',   type: 'bool', default: true,  label: 'Movie rooms',   description: 'Let people start rooms that play a movie from your media library.' },
+  { id: 'roomTv',      group: 'rooms', env: 'ROOM_TYPE_TV',      type: 'bool', default: true,  label: 'TV show rooms', description: 'Let people start rooms that play TV episodes from your media library.' },
   { id: 'roomYoutube', group: 'rooms', env: 'ROOM_TYPE_YOUTUBE', type: 'bool', default: true,  label: 'YouTube rooms', description: 'Let people start rooms that watch a YouTube video together.' },
   { id: 'roomLivetv',  group: 'rooms', env: 'ROOM_TYPE_LIVETV',  type: 'bool', default: false, plexOnly: true, label: 'Live TV rooms', description: 'Plex only. Let people watch live channels together. Needs Plex, an HDHomeRun tuner (or Plex DVR) and a Plex channel guide.' },
 
@@ -68,12 +68,12 @@ const DEFS = [
     label: 'GIF content rating', description: 'The most mature GIFs people can search for and post.' },
 
   { id: 'chatUploads', group: 'moderation', env: 'CHAT_UPLOADS', type: 'select', default: 'all',
-    options: sel(['all', 'Everyone (including guests)'], ['plex', 'Plex users only'], ['off', 'Off']),
+    options: sel(['all', 'Everyone (including guests)'], ['plex', 'Signed-in server users only'], ['off', 'Off']),
     label: 'Image uploads in chat', description: 'Who can paste or upload their own pictures into chat. Images are resized, stripped of hidden data such as location, only shown to people in that room, and deleted when the room closes.' },
 
   { id: 'subtitleSearch', group: 'moderation', env: 'SUBTITLE_SEARCH', type: 'select', default: 'all',
-    options: sel(['all', 'Everyone (including guests)'], ['plex', 'Plex users only'], ['off', 'Off']),
-    label: 'On-demand Plex subtitle search', description: 'Who can search and download subtitles from Plex (OpenSubtitles) inside the CC menu. Subtitles are saved to Plex and turned on only for the viewer who fetched them.' },
+    options: sel(['all', 'Everyone (including guests)'], ['plex', 'Signed-in server users only'], ['off', 'Off']),
+    label: 'On-demand subtitle search', description: 'Who can search and download subtitles from your media server (Plex OpenSubtitles or Jellyfin/Emby subtitle plugins) inside the CC menu. Subtitles are saved on your server and turned on only for the viewer who fetched them.' },
 
   // ── Live TV source ──
   { id: 'hdhrIp', group: 'tuner', env: 'HDHR_IP', type: 'text', default: '', maxLength: 253, placeholder: '192.168.1.115',
@@ -128,15 +128,17 @@ const DEFS = [
 
   // ── Server connection (read-only) ──
   { id: 'mediaServer', group: 'server', env: 'MEDIA_SERVER',  type: 'info', fallback: 'plex', label: 'Media server', description: 'Which media server Playdarr connects to (plex, jellyfin, or emby).' },
-  { id: 'plexUrl',     group: 'server', env: 'PLEX_URL',      type: 'info', urlHost: true, label: 'Plex server address', description: 'Where Playdarr reaches your Plex server. Use its address on your own network, not your public domain.' },
-  { id: 'jellyfinUrl', group: 'server', env: 'JELLYFIN_URL',  type: 'info', urlHost: true, label: 'Jellyfin server address', description: 'Local/LAN address of your Jellyfin server (when MEDIA_SERVER=jellyfin).' },
-  { id: 'jellyfinKey', group: 'server', env: 'JELLYFIN_API_KEY', type: 'secret', label: 'Jellyfin API key', description: 'Server API key from Jellyfin Dashboard → API Keys. Never shown.' },
+  { id: 'plexUrl',     group: 'server', env: 'PLEX_URL',      type: 'info', urlHost: true, onlyFor: 'plex', label: 'Plex server address', description: 'Where Playdarr reaches your Plex server. Use its address on your own network, not your public domain.' },
+  { id: 'jellyfinUrl', group: 'server', env: 'JELLYFIN_URL',  type: 'info', urlHost: true, onlyFor: 'jellyfin', label: 'Jellyfin server address', description: 'Local/LAN address of your Jellyfin server.' },
+  { id: 'jellyfinKey', group: 'server', env: 'JELLYFIN_API_KEY', type: 'secret', onlyFor: 'jellyfin', label: 'Jellyfin API key', description: 'Server API key from Jellyfin Dashboard → API Keys. Never shown.' },
+  { id: 'embyUrl',     group: 'server', env: 'EMBY_URL',      type: 'info', urlHost: true, onlyFor: 'emby', label: 'Emby server address', description: 'Local/LAN address of your Emby server.' },
+  { id: 'embyKey',     group: 'server', env: 'EMBY_API_KEY',  type: 'secret', onlyFor: 'emby', label: 'Emby API key', description: 'Server API key from Emby Settings → Advanced → API Keys. Never shown.' },
   { id: 'publicUrl',   group: 'server', env: 'APP_URL',       type: 'info', label: 'Public address', description: 'The address people use to reach Playdarr. It builds sign-in redirects, invite links and Discord messages.' },
   { id: 'secureCookies', group: 'server', env: 'COOKIE_SECURE', type: 'info', boolInfo: true, label: 'Secure cookies', description: 'On when Playdarr is served over HTTPS. Sign-in will loop if this does not match how you serve the site.' },
   { id: 'port',        group: 'server', env: 'PORT',          type: 'info', fallback: '3000', label: 'Port', description: 'The port Playdarr listens on inside the container.' },
-  { id: 'appId',       group: 'server', env: 'PLEX_CLIENT_ID', type: 'info', label: 'App identifier', description: 'The identifier Playdarr presents to Plex when people sign in.' },
-  { id: 'plexToken',   group: 'server', env: 'PLEX_TOKEN',    type: 'secret', label: 'Plex access token', description: 'Lets Playdarr talk to your Plex server. Never shown.' },
-  { id: 'guideToken',  group: 'server', env: 'LIVETV_PLEX_TOKEN', type: 'secret', label: 'Channel guide token', description: 'Used when the channel guide is on a different Plex server. Never shown.' },
+  { id: 'appId',       group: 'server', env: 'PLEX_CLIENT_ID', type: 'info', onlyFor: 'plex', label: 'App identifier', description: 'The identifier Playdarr presents to Plex when people sign in.' },
+  { id: 'plexToken',   group: 'server', env: 'PLEX_TOKEN',    type: 'secret', onlyFor: 'plex', label: 'Plex access token', description: 'Lets Playdarr talk to your Plex server. Never shown.' },
+  { id: 'guideToken',  group: 'server', env: 'LIVETV_PLEX_TOKEN', type: 'secret', onlyFor: 'plex', label: 'Channel guide token', description: 'Used when the channel guide is on a different Plex server. Never shown.' },
   { id: 'sessionSecret', group: 'server', env: 'SESSION_SECRET', type: 'secret', label: 'Session secret', description: 'Signs the login cookies. Never shown.' },
 ];
 
@@ -224,7 +226,8 @@ function safeUrl(v) {
 
 const PLEX_ONLY_GROUPS = new Set(['tuner', 'capacity', 'quality', 'hardware']);
 const isPlexOnly = d => !!d.plexOnly || PLEX_ONLY_GROUPS.has(d.group);
-const isPlexServer = () => String(process.env.MEDIA_SERVER || 'plex').trim().toLowerCase() === 'plex';
+const currentMediaServer = () => String(process.env.MEDIA_SERVER || 'plex').trim().toLowerCase();
+const isPlexServer = () => currentMediaServer() === 'plex';
 
 function view(d) {
   const raw = process.env[d.env];
@@ -250,7 +253,16 @@ function view(d) {
 }
 
 /** Everything for the Settings page, grouped. */
-const list = () => GROUPS.map(g => ({ id: g.id, title: g.title, blurb: g.blurb || null, readOnly: !!g.readOnly, settings: DEFS.filter(d => d.group === g.id).map(view) }));
+const list = () => {
+  const srv = currentMediaServer();
+  return GROUPS.map(g => ({
+    id: g.id,
+    title: g.title,
+    blurb: g.blurb || null,
+    readOnly: !!g.readOnly,
+    settings: DEFS.filter(d => d.group === g.id && (!d.onlyFor || d.onlyFor === srv)).map(view),
+  }));
+};
 
 const get = id => { const d = byId.get(id); return d ? view(d) : null; };
 

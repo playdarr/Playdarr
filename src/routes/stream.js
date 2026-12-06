@@ -482,7 +482,7 @@ async function handleProxy(req, res, cfg, proxyPrefix) {
   try {
     const reqParams = { ...filterProxyParams(req.query) };
     if (cfg.tokenParam && cfg.token) reqParams[cfg.tokenParam] = cfg.token;
-    const reqHeaders = {};
+    const reqHeaders = { ...(cfg.extraHeaders || {}) };
     if (cfg.tokenHeader && cfg.token) reqHeaders[cfg.tokenHeader] = cfg.token;
 
     const response = await axios({

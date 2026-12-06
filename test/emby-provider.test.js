@@ -58,9 +58,12 @@ describe('emby provider', () => {
 
   it('scopes HLS proxy URLs and guests strictly to the active video and PlaySessionId', () => {
     const prevUrl = process.env.EMBY_URL;
+    const prevKey = process.env.EMBY_API_KEY;
     process.env.EMBY_URL = 'http://192.168.1.51:8096';
+    process.env.EMBY_API_KEY = 'secret-emby-key';
     try {
       const cfg = emby.proxyConfig();
+      assert.match(cfg.extraHeaders?.Authorization || '', /^Emby .*Token="secret-emby-key"$/);
       const ok = resolveProxyUrl(cfg.baseUrl, 'Videos/48291/hls1/main/0.ts', cfg.allowedPathRe);
       assert.equal(ok?.toString(), 'http://192.168.1.51:8096/Videos/48291/hls1/main/0.ts');
 
@@ -77,6 +80,8 @@ describe('emby provider', () => {
     } finally {
       if (prevUrl === undefined) delete process.env.EMBY_URL;
       else process.env.EMBY_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.EMBY_API_KEY;
+      else process.env.EMBY_API_KEY = prevKey;
     }
   });
 });

@@ -171,7 +171,7 @@ function createEmbyBase({
   const getMovieSections = () => getSectionsByCollectionType('movies');
   const getShowSections  = () => getSectionsByCollectionType('tvshows');
 
-  const ITEM_FIELDS = 'Overview,Genres,DateCreated,MediaSources,MediaStreams,OfficialRating,Taglines,ChildCount,RecursiveItemCount';
+  const ITEM_FIELDS = 'Overview,Genres,DateCreated,ProductionYear,CommunityRating,MediaSources,MediaStreams,OfficialRating,Taglines,ChildCount,RecursiveItemCount';
 
   async function getMovies(sectionId) {
     const userId = await getServiceUserId();
@@ -245,7 +245,7 @@ function createEmbyBase({
       Recursive: true,
       SortBy: 'DateCreated',
       SortOrder: 'Descending',
-      Fields: 'DateCreated',
+      Fields: 'DateCreated,ProductionYear',
       Limit: limit,
     };
     if (sectionId) params.ParentId = sectionId;
@@ -260,7 +260,7 @@ function createEmbyBase({
       Recursive: true,
       SortBy: 'DateCreated',
       SortOrder: 'Descending',
-      Fields: 'DateCreated',
+      Fields: 'DateCreated,ProductionYear',
       Limit: limit,
     };
     if (sectionId) params.ParentId = sectionId;
@@ -360,6 +360,9 @@ function createEmbyBase({
       token: apiKey(),
       tokenParam: 'api_key',
       tokenHeader: 'X-Emby-Token',
+      extraHeaders: {
+        Authorization: authHeader(apiKey()),
+      },
       allowedPathRe: ALLOWED_PROXY_PATH,
       extractTranscodeSessions(manifest) {
         const ids = [];

@@ -33,13 +33,13 @@ A signed-in server user creates a room, shares an invite link, and guests join s
 
 ### Rooms & Access
 
-> **Who can create rooms?** Only users authenticated against your own Plex server can create rooms or schedule sessions. Playdarr verifies at login that the authenticating Plex account actually has access to the configured `PLEX_URL` — if they don't, they can't log in. Guests (people without a Plex account) can only join via an invite link shared by a Plex user; they cannot create rooms, schedule sessions, or access the lobby independently. A guest can be granted host of an existing room via transfer or auto-migration, but that only gives them control over playback — they still cannot open new rooms.
+> **Who can create rooms?** Only users authenticated against your configured media server (Plex, Jellyfin, or Emby) can create rooms or schedule sessions. Guests (people without a media server account) can only join via an invite link shared by a signed-in user; they cannot create rooms, schedule sessions, or access the lobby independently. A guest can be granted host of an existing room via transfer or auto-migration, but that only gives them control over playback — they still cannot open new rooms.
 
 - **Media server login** — Plex uses Plex OAuth (and `plex.tv/link` device codes); Jellyfin uses username/password or Quick Connect; Emby uses username/password. Only accounts on your configured media server can log in and create rooms
 - **Guest invite links** — hosts share a link; guests enter a display name and join without a media server account; guests cannot see the lobby or create rooms
 - **Host transfer** — the host can promote any viewer (including guests) to host mid-session, giving them playback control for that room; guests granted host cannot create new rooms or scheduled events
 - **Auto host migration** — if the host leaves and other viewers remain, the room automatically promotes the next best viewer (preferring Plex users over guests) rather than closing
-- **Server-owner admin** — whoever *owns* the Plex server Playdarr is connected to is detected automatically at login (plex.tv marks the account as owner of that server), with no extra config. Admins get an `admin` badge and can close any room, kick any viewer (and block them from rejoining that room) from the lobby or from inside a room, and cancel any scheduled room. Other users, including hosts, can't kick an admin. Sign out and back in after upgrading for the owner flag to be picked up.
+- **Automatic admin detection** — on **Plex**, whoever *owns* the Plex server is detected automatically at login; on **Jellyfin** and **Emby**, any server **administrator** (`IsAdministrator`) gets admin automatically, with no extra config. Admins get an `admin` badge and can close any room, kick any viewer (and block them from rejoining that room) from the lobby or from inside a room, and cancel any scheduled room. Other users, including hosts, can't kick an admin.
 - **Room persistence** — rooms live in memory; a 30-second grace timer keeps a room alive if the host briefly navigates away
 - **Rich link previews** — paste an invite link into Discord, Slack, iMessage, etc. and it unfurls with what's on (🎬 movie and year, 📺 show and episode, 🔴 Live TV channel and programme, 📅 scheduled night and time), the artwork, play status and progress, the host and how many are watching. Artwork is served through Playdarr, so your Plex token never leaves the server; viewer names are never included
 
@@ -48,7 +48,7 @@ A signed-in server user creates a room, shares an invite link, and guests join s
 
 ### Scheduled Rooms
 
-> Scheduling is Plex-only. Guests cannot schedule rooms.
+> Scheduling is for signed-in server users (Plex, Jellyfin, or Emby). Guests cannot schedule rooms.
 
 - **Schedule a room** — Plex users can schedule a watch party in advance, picking a date/time, timezone, room name, and optionally pre-selecting a movie
 - **Pre-shared invite links** — the invite link is generated at scheduling time and can be shared immediately; it works both before and after the room opens
@@ -89,14 +89,14 @@ Whoever owns the Plex server is the admin (see *Server-owner admin* above) and g
 - **Modern basics** — replies (click a quote to jump to the original), delete your own messages, multi-line messages (Shift+Enter), clickable links, @mentions with a picker, "… is typing", grouped consecutive messages, and a "↓ new messages" button when you've scrolled up
 - **Reactions on messages** — the same six emojis as the video reactions; hover a count to see who reacted
 - **GIFs** — search and post GIFs from Giphy (needs a free `GIPHY_API_KEY`; the key stays on the server and the content rating is set by the admin)
-- **Images** — paste, drag in or attach your own pictures (PNG, JPEG, WebP, GIF up to 8 MB). The server resizes and re-saves every image (stripping hidden data such as phone location), only people in that room can see it, and it's deleted with its message or when the room closes. The admin chooses who may post them: everyone, Plex users only, or nobody
+- **Images** — paste, drag in or attach your own pictures (PNG, JPEG, WebP, GIF up to 8 MB). The server resizes and re-saves every image (stripping hidden data such as phone location), only people in that room can see it, and it's deleted with its message or when the room closes. The admin chooses who may post them: everyone, signed-in server users only, or nobody
 - **Room to chat** — drag the sidebar's edge to make it wider, switch to *bigger chat* to hide the other panels, or pop chat out into its own window
 - **Chat export** — download the chat log as a `.txt` file with video timestamps
 
 ### Moderation
-- **Rename** — the server owner can rename anyone (for a Plex user that becomes their nickname everywhere); a host can rename guests in their room. Renames show immediately
-- **Mute** — the host or owner can stop someone chatting (messages, GIFs, images and reactions) for the rest of the room; they can keep watching. It survives a refresh
-- **Delete messages** — the host can remove anyone's message (except the owner's); the owner can remove anyone's
+- **Rename** — an admin can rename anyone (for a signed-in user that becomes their nickname everywhere); a host can rename guests in their room. Renames show immediately
+- **Mute** — the host or admin can stop someone chatting (messages, GIFs, images and reactions) for the rest of the room; they can keep watching. It survives a refresh
+- **Delete messages** — the host can remove anyone's message (except an admin's); an admin can remove anyone's
 - **Offensive-word filter** — on by default: words are masked in chat (`****`), and guest names, nicknames, room names and renames containing them are refused. It catches look-alike spellings (`sh1t`) without tripping on innocent words (*Scunthorpe*). The admin can turn it off, add words, or allow words it gets wrong
 - **Tidy viewer list** — sync offsets, badges and the Host / Rename / Mute / Kick buttons only appear while you hover the list
 
@@ -117,8 +117,8 @@ Whoever owns the Plex server is the admin (see *Server-owner admin* above) and g
 
 - **Backend** — Node.js, Express, Socket.io
 - **Frontend** — vanilla JS, no framework
-- **Streaming** — Plex HLS transcoding proxied server-side for movies/TV; Live TV via ffmpeg from an HDHomeRun into an on-disk HLS DVR; [HLS.js](https://github.com/video-dev/hls.js) on the client
-- **Auth** — Plex PIN-based OAuth for Plex users; session-based guest tokens for invited viewers
+- **Streaming** — Plex, Jellyfin, or Emby HLS transcoding proxied server-side for movies/TV; Live TV *(Plex only)* via ffmpeg from an HDHomeRun into an on-disk HLS DVR; [HLS.js](https://github.com/video-dev/hls.js) on the client
+- **Auth** — Plex PIN-based OAuth (`MEDIA_SERVER=plex`), Jellyfin username/password + Quick Connect (`MEDIA_SERVER=jellyfin`), or Emby username/password (`MEDIA_SERVER=emby`); session-based guest tokens for invited viewers
 - **Sessions** — `express-session` with `session-file-store`
 - **Chat extras** — [sharp](https://sharp.pixelplumbing.com/) to re-encode uploaded images, [obscenity](https://github.com/jo3-l/obscenity) for the word filter, the Giphy API for GIFs
 - **Deployment** — Docker + reverse proxy of your choice
@@ -130,9 +130,9 @@ Whoever owns the Plex server is the admin (see *Server-owner admin* above) and g
 > 🤖 Prefer to be guided? Give your AI assistant [AIPROMPT_SETUP.md](AIPROMPT_SETUP.md) and let it walk you through these steps.
 
 ### Prerequisites
-- A running Plex Media Server accessible on your LAN
+- A running **Plex**, **Jellyfin**, or **Emby** media server accessible on your LAN
 - Docker (recommended) or Node.js 18+
-- For Live TV: a Plex DVR setup (e.g. HDHomeRun) with channels configured in Plex
+- *(Optional, Plex only)* For Live TV: a Plex DVR setup (e.g. HDHomeRun) with channels configured in Plex
 
 ### 1. Clone and configure
 
@@ -142,7 +142,51 @@ cd Playdarr
 cp .env.example .env
 ```
 
-Open `.env` and fill in the required values — see the [Configuration](#configuration) section below for details. At minimum you need `SESSION_SECRET`, `PLEX_URL`, `PLEX_TOKEN`, `APP_URL`, and `COOKIE_SECURE`.
+Generate a random `SESSION_SECRET`:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Then configure `.env` for your media server *(see the full walkthrough in **[Media Server Setup](wiki/Media-Server-Setup.md)**)*:
+
+#### Option A: Plex *(default)*
+```env
+MEDIA_SERVER=plex
+PLEX_URL=http://host.docker.internal:32400    # LAN address of Plex as seen from the container
+PLEX_TOKEN=your-plex-token-here               # Plex Web → any item → ⋯ → Get Info → View XML → X-Plex-Token
+PLEX_CLIENT_ID=playdarr-my-server             # Any unique, stable string
+SESSION_SECRET=<generated-above>
+APP_URL=http://localhost:3000                 # Or https://playdarr.yourdomain.com
+COOKIE_SECURE=false                           # true behind HTTPS
+```
+Sign in with your Plex account; the Plex **server owner** becomes the Playdarr admin automatically.
+
+#### Option B: Jellyfin
+1. In Jellyfin, open **Dashboard → API Keys**, click **`+`**, name it `Playdarr`, and copy the key.
+2. Put this in `.env`:
+```env
+MEDIA_SERVER=jellyfin
+JELLYFIN_URL=http://host.docker.internal:8096 # LAN address of Jellyfin as seen from the container
+JELLYFIN_API_KEY=your-jellyfin-api-key
+SESSION_SECRET=<generated-above>
+APP_URL=http://localhost:3000                 # Or https://playdarr.yourdomain.com
+COOKIE_SECURE=false                           # true behind HTTPS
+```
+Sign in with a Jellyfin username/password or **Quick Connect**; any Jellyfin **administrator** account becomes a Playdarr admin automatically. *(Live TV rooms are Plex-only and are automatically disabled.)*
+
+#### Option C: Emby
+1. In Emby, open **Settings → Advanced → API Keys**, click **`+ New Api Key`**, name it `Playdarr`, and copy the key.
+2. Put this in `.env`:
+```env
+MEDIA_SERVER=emby
+EMBY_URL=http://host.docker.internal:8096     # LAN address of Emby as seen from the container
+EMBY_API_KEY=your-emby-api-key
+SESSION_SECRET=<generated-above>
+APP_URL=http://localhost:3000                 # Or https://playdarr.yourdomain.com
+COOKIE_SECURE=false                           # true behind HTTPS
+```
+Sign in with an Emby username/password; any Emby **administrator** account becomes a Playdarr admin automatically. *(Live TV rooms are Plex-only and are automatically disabled.)*
 
 ### 2. Run with Docker (recommended)
 
@@ -219,16 +263,24 @@ Copy `.env.example` to `.env` and fill in the values:
 
 | Variable | Required | Description |
 |---|---|---|
-| `SESSION_SECRET` | Yes | Random secret for signing session cookies. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
-| `PLEX_URL` | Yes | Local/LAN address of your Plex server as seen from the Docker container (e.g. `http://host.docker.internal:32400`). **Never use your external domain** — transcoding traffic must stay on your LAN. |
-| `PLEX_TOKEN` | Yes | Server token from Plex Settings → Troubleshooting |
-| `APP_URL` | Yes | Public-facing URL of this app, used to build the Plex OAuth callback (e.g. `https://playdarr.yourdomain.com` or `http://localhost:3000` for local dev) |
-| `COOKIE_SECURE` | Yes | `true` when running behind HTTPS, `false` for local dev |
-| `PLEX_CLIENT_ID` | Yes | Unique identifier for this app in Plex sign-in — any stable string (e.g. `my-playdarr`). The server refuses to start without it |
+| `SESSION_SECRET` | Yes | Random secret for signing session cookies (at least 32 characters). Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `MEDIA_SERVER` | No | Media server backend: `plex` (default), `jellyfin`, or `emby` |
+| `APP_URL` | Yes | Public-facing URL of this app, used for sign-in redirects, invite links, and Discord/calendar links (e.g. `https://playdarr.yourdomain.com` or `http://localhost:3000` for local dev) |
+| `COOKIE_SECURE` | Yes | `true` when running behind HTTPS, `false` for plain HTTP / local dev |
+| `PLEX_URL` | If Plex | Local/LAN address of your Plex server as seen from the container (e.g. `http://host.docker.internal:32400`). **Never use your external domain.** |
+| `PLEX_TOKEN` | If Plex | Server token from Plex Settings → Troubleshooting (or item → Get Info → View XML) |
+| `PLEX_CLIENT_ID` | If Plex | Unique identifier for this app in Plex sign-in — any stable string (e.g. `my-playdarr`). Required when `MEDIA_SERVER=plex` |
+| `JELLYFIN_URL` | If Jellyfin | Local/LAN address of your Jellyfin server as seen from the container (e.g. `http://host.docker.internal:8096`) |
+| `JELLYFIN_API_KEY` | If Jellyfin | API key from Jellyfin *Dashboard → API Keys* |
+| `JELLYFIN_USER_ID` | No | Optional Jellyfin admin user ID to browse libraries as (auto-detected if omitted) |
+| `EMBY_URL` | If Emby | Local/LAN address of your Emby server as seen from the container (e.g. `http://host.docker.internal:8096`) |
+| `EMBY_API_KEY` | If Emby | API key from Emby *Settings → Advanced → API Keys* |
+| `EMBY_USER_ID` | No | Optional Emby admin user ID to browse libraries as (auto-detected if omitted) |
 | `DEFAULT_TIMEZONE` | No | IANA timezone used as the default when scheduling rooms (e.g. `America/New_York`). Falls back to `UTC`. |
 | `GIPHY_API_KEY` | No | Turns on the GIF button in chat. Create an app at [developers.giphy.com](https://developers.giphy.com/) and choose **API** (not SDK). New keys are rate-limited beta keys (about 100 calls an hour; Playdarr caches results for 10 minutes) — apply for a production key if you need more. Only settable in `.env` |
 | `GIPHY_RATING` | No | Most mature GIFs allowed: `g`, `pg`, `pg-13` (default) or `r` |
-| `CHAT_UPLOADS` | No | Who may paste/upload images in chat: `all` (default, guests too), `plex` (signed-in Plex users only) or `off` |
+| `CHAT_UPLOADS` | No | Who may paste/upload images in chat: `all` (default, guests too), `plex` (signed-in server users only) or `off` |
+| `SUBTITLE_SEARCH` | No | Who may search and download on-demand subtitles inside the CC menu: `all` (default, guests too), `plex` (signed-in server users only) or `off` |
 | `WORD_FILTER` | No | Offensive-word filter for chat and names (default `true`) |
 | `WORD_FILTER_EXTRA` | No | Comma-separated extra words to block |
 | `WORD_FILTER_ALLOW` | No | Comma-separated words to always allow (e.g. a place or name the built-in list catches) |
@@ -236,7 +288,7 @@ Copy `.env.example` to `.env` and fill in the values:
 | `ROOM_TYPE_MOVIE` | No | Set `false` to hide movie rooms from the lobby (default: `true`) |
 | `ROOM_TYPE_TV` | No | Set `false` to hide TV show rooms from the lobby (default: `true`) |
 | `ROOM_TYPE_YOUTUBE` | No | Set `false` to hide YouTube rooms from the lobby (default: `true`) |
-| `ROOM_TYPE_LIVETV` | No | Set `true` to enable Live TV rooms (default: `false`) |
+| `ROOM_TYPE_LIVETV` | No | **Plex only.** Set `true` to enable Live TV rooms (default: `false`; automatically disabled when `MEDIA_SERVER` is `jellyfin` or `emby`) |
 | `LIVETV_PLEX_HOST` | No | LAN address of the Plex server used for the Live TV channel guide / now-playing data (e.g. `http://192.168.1.100:32400`). Required when `ROOM_TYPE_LIVETV=true`. Falls back to `PLEX_URL` if unset — only needed when your DVR is on a different Plex server. |
 | `LIVETV_PLEX_TOKEN` | No | Plex token for the Live TV server. Falls back to `PLEX_TOKEN` if unset. |
 | `HDHR_IP` | No | LAN address of your HDHomeRun tuner. When set, Live TV video is pulled directly from it via ffmpeg and Plex is used only for the guide. If unset, Live TV tunes through Plex's DVR instead. |
@@ -258,13 +310,13 @@ Copy `.env.example` to `.env` and fill in the values:
 
 ## Deployment notes
 
-- **PLEX_URL must be a LAN address.** If you use your external domain, every video segment will round-trip through your reverse proxy, saturating your upload bandwidth.
+- **Your media server URL (`PLEX_URL`, `JELLYFIN_URL`, or `EMBY_URL`) must be a LAN address.** If you use your external domain, every video segment will round-trip through your reverse proxy, saturating your upload bandwidth.
 - **COOKIE_SECURE must match your protocol.** `true` behind HTTPS, `false` over plain HTTP. Getting this wrong will silently break all sessions.
 - Rooms and chat are **in-memory only** — everything is lost on server restart. This is intentional.
 - **Chat images use disk while a room is open.** Uploaded pictures are stored (re-encoded, max 1600 px) under `DATA_PATH/chat-uploads/<room>/`, deleted when the room closes, and the folder is wiped on every start.
 - **GIFs need outbound HTTPS** from the container to `api.giphy.com` (searches) — the images themselves load in viewers' browsers from Giphy's CDN.
-- The stream proxy restricts forwarded requests to Plex transcode paths only (`/video/:/transcode/universal/` and `/library/parts/`). Arbitrary Plex API access through the proxy is blocked.
-- **Live TV needs an HDHomeRun and a Plex server for the guide.** `ROOM_TYPE_LIVETV=true` does nothing without a Plex server that has a DVR device (e.g. HDHomeRun) configured with channels — Plex provides the channel list and programme info. `LIVETV_PLEX_HOST` and `HDHR_IP` must be LAN addresses reachable from the container.
+- The stream proxy restricts forwarded requests to media transcode/segment paths only (`/video/:/transcode/universal/` and `/library/parts/` on Plex; `/Videos/<id>/(master|main|live).m3u8` and `/Videos/<id>/hls*` on Jellyfin/Emby) and strips tokens/API keys from rewritten manifests. Arbitrary media server API access through the proxy is blocked.
+- **Live TV is Plex-only and needs an HDHomeRun (or Plex DVR) and a Plex server for the guide.** `ROOM_TYPE_LIVETV=true` is automatically disabled when `MEDIA_SERVER` is `jellyfin` or `emby`. On Plex, `LIVETV_PLEX_HOST` and `HDHR_IP` must be LAN addresses reachable from the container.
 - **Live TV encodes on the server's CPU.** Each room runs one ffmpeg (software x264 by default — roughly one core for a 1080i channel at the `veryfast` preset) and occupies one tuner. A split-view room still runs a single ffmpeg and a single encode, but holds one tuner per tile and adds the decode/deinterlace of each extra channel. On a Linux host with an Intel or AMD iGPU, set `LIVETV_HWACCEL=vaapi` and start with `docker compose -f docker-compose.yml -f docker-compose.vaapi.yml up --build -d` to move the encode to the GPU (the deinterlace stays on the CPU); other hardware encoders can be used via `LIVETV_VIDEO_ARGS`.
 - **GPU encode checklist.** The kernel driver on the Docker host does the work (`i915`/`xe` for Intel, `amdgpu` for AMD); the image already carries the userspace drivers and `vainfo`. Verify with `ls -l /dev/dri` on the host, then after starting with the override, `docker exec playdarr vainfo` (should list H.264 `EncSlice`) and `docker compose logs | grep "enc="` (should say `enc=vaapi`). If the GPU path fails twice with no output, Playdarr logs a warning and drops back to software x264. Tested on an Intel iGPU (iHD driver) in a Proxmox LXC; AMD is wired the same way but untested here.
 - **Docker in a Proxmox LXC.** The LXC shares the Proxmox host's kernel, so only the passthrough is needed: in the LXC's Resources add a *Device Passthrough* for `/dev/dri/renderD128` (set the GID to the container's `render` group, usually 104), or add `dev0: /dev/dri/renderD128,gid=104` to `/etc/pve/lxc/<ID>.conf`, and restart it. Docker inside the LXC also needs `nesting=1` (and usually `keyctl=1`). The Playdarr container runs as root, so no `group_add` is needed.

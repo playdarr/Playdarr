@@ -16,8 +16,11 @@ docker compose logs | grep -E "Auth|Webhooks|Scheduler|Room|Vote|HDHR"
 | `…/login?error=access` | That Plex account doesn't have access to **your** server. Share the library with them in Plex, or check `PLEX_URL` points at the right server |
 | `…/login?error=auth` right after approving in Plex | The sign-in finished in a different browser, or on a different address, from where it started (the PIN is tied to the browser's cookie). Start from your `APP_URL` address. If `APP_URL` is right and it still happens, check the reverse proxy passes the `Host` header through |
 | `…/login?error=plex` or `error=no_token` | Playdarr couldn't reach plex.tv, or the sign-in wasn't completed. Check outbound internet from the container and try again |
+| "Invalid Jellyfin/Emby username or password" | Double-check credentials against your local Jellyfin/Emby web UI |
+| "Could not reach Jellyfin/Emby server" | Check `JELLYFIN_URL` / `EMBY_URL` is a LAN address reachable from the Playdarr container (see [Media Server Setup](Media-Server-Setup#testing-connectivity-from-inside-the-container)) |
+| "Quick Connect is unavailable or turned off" | Enable Quick Connect in Jellyfin (*Dashboard → General → Quick Connect*), or sign in with username & password |
 | Server won't start: "SESSION_SECRET … at least 32 characters" | Set a longer `SESSION_SECRET` |
-| Server won't start: "PLEX_CLIENT_ID env var must be set" | Add any stable string as `PLEX_CLIENT_ID` |
+| Server won't start: "PLEX_CLIENT_ID env var must be set" | Add any stable string as `PLEX_CLIENT_ID` (only required when `MEDIA_SERVER=plex`) |
 | Redirect goes to the wrong address after Plex login | `APP_URL` is wrong. It must be the address people actually use |
 | Everyone is signed out after a restart | `SESSION_SECRET` changed, or the data volume was lost |
 
@@ -25,7 +28,8 @@ docker compose logs | grep -E "Auth|Webhooks|Scheduler|Room|Vote|HDHR"
 
 | Symptom | Cause and fix |
 |---|---|
-| No admin badge / Admin button | Sign out and back in with the account that **owns** the Plex server — see [Becoming an Admin](Becoming-an-Admin) |
+| No admin badge / Admin button | Sign out and back in with the Plex **server owner** account or a Jellyfin/Emby **administrator** account — see [Becoming an Admin](Becoming-an-Admin) |
+| Live TV is locked / shows `Plex only` in Settings | Live TV rooms are only supported with Plex (`MEDIA_SERVER=plex`) and are automatically disabled on Jellyfin and Emby |
 | `/admin` bounces to the lobby | Not signed in as the owner |
 | An API call returns `403 Server owner only` | Same: the session isn't admin |
 | No 📎 (image) button in chat | Image uploads are off for that person: Settings → *Chat & moderation* → *Image uploads in chat* |
@@ -38,15 +42,15 @@ docker compose logs | grep -E "Auth|Webhooks|Scheduler|Room|Vote|HDHR"
 
 | Symptom | Cause and fix |
 |---|---|
-| Video won't load / endless spinner | Check Plex is reachable at `PLEX_URL` from the container: `docker exec playdarr node -e "require('axios').get(process.env.PLEX_URL+'/identity').then(r=>console.log('OK',r.status)).catch(e=>console.log('FAIL',e.message))"`. Also check Plex can transcode that file |
-| Posters/artwork missing | Same Plex connectivity issue |
+| Video won't load / endless spinner | Check your media server is reachable from the container (see [Media Server Setup](Media-Server-Setup#testing-connectivity-from-inside-the-container)). On Jellyfin/Emby, also verify `JELLYFIN_API_KEY` / `EMBY_API_KEY` is valid and the server can transcode that file |
+| Posters/artwork missing | Same media server connectivity or API key issue |
 | Audio sounds slowed, deep or warbly until you refresh | The page was nudging its playback speed to stay in sync and the speed didn't return to normal (it used to stick when a viewer was promoted to host). Fixed; if you still see it, open the browser console and run `document.getElementById('video-player').playbackRate` — anything other than `1` while the room is in sync is a bug worth reporting |
 | One viewer is behind, or the room feels out of step | The host can press **⟳ Force resync** (under the message box): everyone pauses at the host's position, a 2-second countdown runs, and all resume together. It's limited to once every 10 seconds |
 | Viewers drift out of sync | Check the viewer list's `+0.3s`-style badges; persistent red usually means a weak connection on that viewer |
 | Chat or sync stops behind a proxy | The proxy isn't forwarding WebSockets. It needs `Upgrade`/`Connection: upgrade` headers and long read timeouts (see the NGINX sample in the README) |
 | Room vanished | Rooms close ~30 s after the host leaves with no one to take over, and on every container restart |
 | Guest can't join: "Invite expired" | One-off night cancelled or room closed. Recurring nights keep their link until the series is cancelled |
-| Guest sees "Waiting for the host" on a scheduled night | A guest can't be the first in; a Plex user has to open the room first |
+| Guest sees "Waiting for the host" on a scheduled night | A guest can't be the first in; a signed-in server user has to open the room first |
 
 ## Scheduling
 

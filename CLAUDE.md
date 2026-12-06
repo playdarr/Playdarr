@@ -37,10 +37,11 @@ There is no linter configured.
 
 Copy `.env.example` to `.env`. Key variables:
 
-- `PLEX_URL` — must be a **local/LAN address** (e.g. `http://host.docker.internal:32400`), never the external domain. Plex transcoding requests must stay on the LAN.
+- `MEDIA_SERVER` — `plex` (default), `jellyfin`, or `emby` (`src/providers/index.js` loads `plex.js`, `jellyfin.js`, or `emby.js`; the latter two share `emby-base.js`). Live TV is Plex-only and automatically disabled when `MEDIA_SERVER !== 'plex'`.
+- `PLEX_URL` / `JELLYFIN_URL` / `EMBY_URL` — must be a **local/LAN address** (e.g. `http://host.docker.internal:32400` or `:8096`), never the external domain. Transcoding requests must stay on the LAN.
 - `COOKIE_SECURE` — set `true` only when behind HTTPS (reverse proxy). Controls the session cookie `secure` flag directly; **not** driven by `NODE_ENV`.
-- `APP_URL` — public-facing URL, used to build the Plex OAuth callback URL.
-- `PLEX_TOKEN` — server token from Plex Settings → Troubleshooting.
+- `APP_URL` — public-facing URL, used to build sign-in callbacks and invite/notification links.
+- `PLEX_TOKEN` / `JELLYFIN_API_KEY` / `EMBY_API_KEY` — server credential for the active media server (never exposed to browsers; stripped from proxied HLS manifests).
 - `HDHR_IP` / `HDHR_PORT` — HDHomeRun tuner address. When set, Live TV video comes directly from the tuner via ffmpeg (Plex is then only used for the guide). `LIVETV_SOURCE=plex` forces the older Plex-DVR tuning path. `LIVETV_BUFFER_SEC` (default 10) is how far behind the newest recorded segment a room plays — the player can only buffer what the DVR holds, so this *is* the buffer. `LIVETV_HWACCEL=vaapi` encodes on an Intel or AMD iGPU via VAAPI (Linux only; the render node is auto-picked from `/dev/dri` by PCI vendor, override with `LIVETV_VAAPI_DEVICE`; `docker-compose.vaapi.yml` passes in `/dev/dri`; deinterlace stays on CPU; auto-falls back to x264 if the device is missing or ffmpeg fails twice with no output). `LIVETV_UPSCALE=720|1080` adds a Lanczos upscale (only for sources shorter than that) plus `LIVETV_SHARPEN` unsharp after the deinterlace (`videoFilter()` in live-relay.js). Optional encode tuning: `LIVETV_X264_PRESET`, `LIVETV_MAX_BITRATE`, `LIVETV_VIDEO_ARGS` (replaces the video encoder args, e.g. for NVENC; checked by `parseVideoArgs()` in `ffmpeg-args.js` — allow-listed encoder options, one simple value each, so it can't add outputs/inputs/filters; a failing value is ignored with a warning and the default encoder is used).
 
 Sessions are stored in `session-file-store` at `/data/sessions` (Docker volume). The `DATA_PATH` env var overrides the base path for local dev.

@@ -44,13 +44,17 @@ docker compose version
 git --version
 ```
 
-Check the machine can reach Plex on its LAN address (replace the IP):
+Check the machine can reach the media server on its LAN address (replace the IP):
 
 ```bash
+# Plex
 curl -s http://192.168.1.100:32400/identity
+
+# Jellyfin or Emby
+curl -s http://192.168.1.100:8096/System/Info/Public
 ```
 
-An XML reply containing `machineIdentifier` means Plex is reachable. No reply means the IP is wrong or a firewall is in the way; fix that first.
+An XML reply containing `machineIdentifier` (Plex) or a JSON reply containing `ServerName` and `Version` (Jellyfin/Emby) means the server is reachable. No reply means the IP/port is wrong or a firewall is in the way; fix that first.
 
 ---
 
@@ -74,14 +78,14 @@ Fill in `.env`. The required values:
 | **If `MEDIA_SERVER=jellyfin`:** | `JELLYFIN_URL` (LAN address, e.g. `http://host.docker.internal:8096`) and `JELLYFIN_API_KEY` (Jellyfin *Dashboard → API Keys*). |
 | **If `MEDIA_SERVER=emby`:** | `EMBY_URL` (LAN address, e.g. `http://host.docker.internal:8096`) and `EMBY_API_KEY` (Emby *Settings → Advanced → API Keys*). |
 
-**`PLEX_URL`, by where Plex runs:**
+**`PLEX_URL` / `JELLYFIN_URL` / `EMBY_URL`, by where the media server runs** (port `32400` for Plex, `8096` for Jellyfin/Emby):
 
-| Plex runs… | `PLEX_URL` |
+| Media server runs… | URL |
 |---|---|
-| On the same machine, Docker Desktop (Windows/macOS) | `http://host.docker.internal:32400` |
-| On the same Linux machine (installed directly or in a host-network container) | `http://host.docker.internal:32400` (the compose file maps it to the host), or the host's LAN IP |
-| In its own Docker container with a published port | The host's LAN IP, e.g. `http://192.168.1.100:32400` |
-| On another machine | That machine's LAN IP, e.g. `http://192.168.1.100:32400` |
+| On the same machine, Docker Desktop (Windows/macOS) | `http://host.docker.internal:<port>` |
+| On the same Linux machine (installed directly or in a host-network container) | `http://host.docker.internal:<port>` (the compose file maps it to the host), or the host's LAN IP |
+| In its own Docker container with a published port | The host's LAN IP, e.g. `http://192.168.1.100:<port>` |
+| On another machine | That machine's LAN IP, e.g. `http://192.168.1.100:<port>` |
 
 **`APP_URL` and `COOKIE_SECURE`, by who will watch:**
 

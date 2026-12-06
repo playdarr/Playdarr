@@ -9,9 +9,9 @@ The page has seven sections, and there's a separate [Settings page](Settings-Pag
 A live operational snapshot (refreshes every 5 seconds, with a manual *Refresh* button):
 
 - **Rooms & Viewers** — open rooms, total viewers, buffering count, and active sockets;
-- **Live TV Tuners** — active channels vs. `LIVETV_MAX_ROOMS`, plus source (`HDHR` / `Plex DVR`) and GPU encoder status (`VAAPI` vs. `x264`);
-- **DVR Disk** — total disk space used by rolling Live TV buffers across open rooms;
-- **Plex Transcodes** — active Plex transcode sessions and cached manifests;
+- **Live TV Tuners** — active channels vs. `LIVETV_MAX_ROOMS`, plus source (`HDHR` / `Plex DVR`) and GPU encoder status (`VAAPI` vs. `x264`). Shows `Plex only` when connected to Jellyfin or Emby;
+- **DVR Disk** — total disk space used by rolling Live TV buffers across open rooms (`Plex only` on Jellyfin/Emby);
+- **Plex / Jellyfin / Emby Transcodes** — active media transcode sessions and cached manifests;
 - **Server** — process uptime, RSS memory, Playdarr version, and Node version;
 - **Per-room breakdown** — encoder badge, DVR duration/size, and per-viewer sync drift / buffering chips for active rooms.
 
@@ -55,9 +55,9 @@ Rooms you pin open so they exist with nobody in them (a standing Live TV channel
 
 ## People
 
-Every **Plex account** that has signed in:
+Every **media server account** (Plex, Jellyfin, or Emby) that has signed in:
 
-- avatar, nickname (or Plex name if they never set one), a green dot if they're connected right now;
+- avatar, nickname (or account name if they never set one), a green dot if they're connected right now;
 - last seen, sign-in count, first-seen date;
 - search box to filter by name or nickname;
 - *Rename* sets someone's nickname (applies at once); *Reset nickname* appears when someone has set one. See [Moderation](Moderation#nicknames).
@@ -81,4 +81,4 @@ See [Scheduling and Recurring Nights](Scheduling-and-Recurring-Nights).
 
 - Editing a scheduled night's time (cancel and recreate it).
 - Banning someone from *all* rooms, or from the app. Blocks are per room and last until the room closes.
-- Managing the Plex server itself. That's what Plex is for.
+- Managing the underlying Plex, Jellyfin, or Emby server itself. That's what your media server's own dashboard is for.

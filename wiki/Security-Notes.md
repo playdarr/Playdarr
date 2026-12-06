@@ -6,7 +6,7 @@ What protects your server, what to configure, and what to be aware of.
 
 - [ ] `SESSION_SECRET` is long and random, and never committed to Git.
 - [ ] Playdarr is served over **HTTPS** (a reverse proxy or tunnel), and `COOKIE_SECURE=true`.
-- [ ] `PLEX_URL` is your **LAN** address, not your public domain.
+- [ ] `PLEX_URL`, `JELLYFIN_URL`, or `EMBY_URL` is your **LAN** address, not your public domain.
 - [ ] `.env` and your backups are kept private.
 - [ ] Webhook URLs aren't pasted into chats or screenshots.
 
@@ -14,23 +14,24 @@ What protects your server, what to configure, and what to be aware of.
 
 | Role | How they get in | Can do |
 |---|---|---|
-| **Owner (admin)** | Signs in with the Plex account that owns the server | Everything, including the [Admin Panel](Admin-Panel) |
-| **Plex user** | Signs in with a Plex account that has access to your server (checked at sign-in) | Create and schedule rooms, join any room, host |
+| **Admin** | Plex server owner, or any Jellyfin/Emby administrator (`IsAdministrator`) | Everything, including the [Admin Panel](Admin-Panel) |
+| **Server user** | Signs in with a Plex account that has server access, or a Jellyfin/Emby account on your server | Create and schedule rooms, join any room, host |
 | **Guest** | Invite link + a display name | Join that room, chat, react; can be given host of it. Cannot create or schedule rooms or see the lobby |
 
-- Sign-in uses Plex's PIN flow. The PIN is tied to the browser that started the sign-in, so only that browser can finish it. At sign-in Playdarr confirms the account actually has access to *your* server; if not, it's refused.
+- **Plex sign-in** uses Plex's PIN flow. The PIN is tied to the browser that started the sign-in, so only that browser can finish it. At sign-in Playdarr confirms the account actually has access to *your* server; if not, it's refused.
+- **Jellyfin & Emby sign-in** authenticates credentials directly against your local `JELLYFIN_URL` / `EMBY_URL` over `/Users/AuthenticateByName` (and Jellyfin also supports Quick Connect, with the pending secret bound to the browser's session). Passwords are never stored — only the returned access token (encrypted in the server-side session).
 - The Android TV app signs in with a short code entered at **plex.tv/link** (`POST /auth/plex/device`, then the TV polls `/auth/plex/device/status`). The code's PIN is tied to the TV's own session in the same way, and it goes through the same server-access check. The status endpoint has its own limit (300 per 15 minutes per IP), because the TV polls it every few seconds while you type the code.
-- When a host picks a movie or episode (or a night is scheduled with one), the server looks the title and file up in Plex itself; the browser only says which item.
+- When a host picks a movie or episode (or a night is scheduled with one), the server looks the title and file up on your media server itself; the browser only says which item.
 - A guest's session only works for **the room its invite points at**, and only for what that room is playing. It can't stream other titles or other rooms, and it stops working when the room closes.
 - The admin flag lives in the **server-side session**, and every admin route and socket action re-checks it. Browsers can't grant it to themselves.
 - The `/auth` endpoints are rate-limited (30 requests per 15 minutes per IP) to blunt guessing.
 - Sessions last 7 days.
 
-## Plex credentials
+## Media server credentials
 
-- `PLEX_TOKEN` is a **server-level secret**. It stays on the server: video and artwork are proxied, and the proxy strips Plex tokens from everything it forwards to browsers.
-- Users' own Plex tokens are stored **encrypted** in their session and used only to check access at sign-in.
-- The proxy only forwards Plex transcode and media-part paths, checked after the address is fully resolved (so `../` tricks can't reach other Plex endpoints). Guests can only fetch the transcode their room started.
+- `PLEX_TOKEN`, `JELLYFIN_API_KEY`, and `EMBY_API_KEY` are **server-level secrets**. They stay on the server: video, subtitles, and artwork are proxied, and the proxy strips `X-Plex-Token` and `api_key` from everything it forwards to browsers.
+- Users' own access tokens are stored **encrypted** in their server-side session and never sent to browsers.
+- The proxy only forwards media transcode and segment paths (`/video/:/transcode/universal/` and `/library/parts/` on Plex; `/Videos/<id>/(master|main|live).m3u8` and `/Videos/<id>/hls*` on Jellyfin/Emby), checked after the address is fully resolved (so `../` tricks can't reach other endpoints). Guests can only fetch the active transcode session their room started.
 
 ## Invite links are bearer links
 

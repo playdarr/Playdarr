@@ -6,10 +6,10 @@ A checklist for a brand-new install, ending with a working admin panel and a Dis
 
 ## 1. Prerequisites
 
-- A Plex Media Server reachable on your LAN.
+- A **Plex**, **Jellyfin**, or **Emby** media server reachable on your LAN.
 - Docker with Compose (recommended), or Node.js 18+.
 - A way to serve Playdarr over **HTTPS** if guests will join from outside your network (NGINX, Caddy, Traefik, Tailscale…). The README has a sample NGINX config; WebSocket upgrade headers are required.
-- *Optional:* an HDHomeRun tuner for Live TV.
+- *Optional (Plex only):* an HDHomeRun tuner for Live TV.
 
 ## 2. Configure
 
@@ -19,20 +19,24 @@ cd Playdarr
 cp .env.example .env
 ```
 
-Edit `.env`. These are the values you must set:
+Edit `.env`. Set these core values for **every** install:
 
 | Variable | What to put |
 |---|---|
 | `SESSION_SECRET` | A long random string: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
-| `PLEX_URL` | Your Plex server's **LAN** address as seen from the container, e.g. `http://192.168.1.100:32400` or `http://host.docker.internal:32400` |
-| `PLEX_TOKEN` | Plex → Settings → Troubleshooting → *Your Plex Token* |
+| `MEDIA_SERVER` | `plex` (default), `jellyfin`, or `emby` |
 | `APP_URL` | The public address people will use, e.g. `https://playdarr.example.com` |
 | `COOKIE_SECURE` | `true` only when served over HTTPS; `false` for plain `http://` |
-| `PLEX_CLIENT_ID` | Any unique, stable string, e.g. `my-playdarr` (the server won't start without it) |
+
+Then fill in the block for **your** media server (see [Media Server Setup](Media-Server-Setup) for step-by-step instructions):
+
+- **Plex (`MEDIA_SERVER=plex`):** set `PLEX_URL` (LAN address, e.g. `http://host.docker.internal:32400`), `PLEX_TOKEN` (Plex → Settings → Troubleshooting → *Your Plex Token*), and `PLEX_CLIENT_ID` (any unique, stable string, e.g. `my-playdarr`).
+- **Jellyfin (`MEDIA_SERVER=jellyfin`):** set `JELLYFIN_URL` (LAN address, e.g. `http://host.docker.internal:8096`) and `JELLYFIN_API_KEY` (Jellyfin → *Dashboard → API Keys*).
+- **Emby (`MEDIA_SERVER=emby`):** set `EMBY_URL` (LAN address, e.g. `http://host.docker.internal:8096`) and `EMBY_API_KEY` (Emby → *Settings → Advanced → API Keys*).
 
 > **Heads-up:** `COOKIE_SECURE=true` over plain HTTP makes sign-in appear to succeed and then bounce back to the login page. Match it to how you actually serve the site.
 
-`APP_URL` matters more than it looks: it builds the Plex sign-in callback **and** every link in Discord notifications and calendar invites.
+`APP_URL` matters more than it looks: it builds sign-in callbacks **and** every link in Discord notifications and calendar invites.
 
 ## 3. Start it
 
@@ -43,9 +47,13 @@ docker compose logs -f
 
 You should see `Playdarr running on port 3000`. Open `http://localhost:3000` (or your `APP_URL`).
 
-## 4. Sign in as the owner
+## 4. Sign in as admin
 
-Click *Sign in with Plex* and use the account that **owns** the Plex server. Once you're in the lobby you should see:
+- **Plex:** click *Sign in with Plex* using the account that **owns** the Plex server.
+- **Jellyfin:** enter an **administrator** username & password (or use *Quick Connect*).
+- **Emby:** enter an **administrator** username & password.
+
+Once you're in the lobby you should see:
 
 - a small amber **admin** badge next to your name, and
 - an **Admin** button in the header.

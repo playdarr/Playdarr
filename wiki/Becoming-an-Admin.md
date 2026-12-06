@@ -25,19 +25,22 @@ Details of what you can and can't do to others are in [Moderation](Moderation).
 
 Work down this list:
 
-1. **Sign out and back in.** The flag is set only at sign-in. Sessions created before you upgraded, or before you became the owner, don't have it. This is by far the most common cause.
-2. **Check you used the owning account.** Friends who have access to your server are not admins, and neither is a managed user in your Plex Home — only the account that owns the server.
+1. **Sign out and back in.** The flag is set only at sign-in. Sessions created before you upgraded, or before you became an admin/owner, don't have it. This is by far the most common cause.
+2. **Check the account role.** On **Plex**, friends with shared access and managed Plex Home users are not admins — only the account that owns the server. On **Jellyfin / Emby**, make sure *Allow this user to manage the server* is checked on that user in your server dashboard.
 3. **Check the logs** right after signing in:
    ```bash
-   docker compose logs | grep -E "server owner|\[Auth\]"
+   docker compose logs | grep -E "server owner|administrator|\[Auth\]"
    ```
-   A healthy admin sign-in prints `signed in as server owner (admin)`.
-4. **Wrong server?** If `PLEX_URL` points at a *different* Plex server from the one your account owns, you'll get in as a normal user (or be refused). Confirm the URL.
+   A healthy admin sign-in prints `signed in as server owner (admin)` (Plex) or `signed in as Jellyfin/Emby administrator`.
+4. **Wrong server?** If `PLEX_URL`, `JELLYFIN_URL`, or `EMBY_URL` points at a *different* server, confirm the URL in `.env`.
 5. **Hard-refresh** (Ctrl+F5) in case the browser cached an older script.
 
 ## Can there be more than one admin?
 
-Not today: admin is tied to Plex ownership. If you want trusted friends to moderate rooms, make them **host** of that room: a host can already kick viewers and control playback in their own room (they can't kick the owner). Ask if you'd like a configurable admin list added.
+- **Plex:** admin is tied to server ownership (one owner account).
+- **Jellyfin & Emby:** any user granted *Administrator* (`IsAdministrator`) on your server gets admin access in Playdarr.
+
+If you want trusted friends to moderate rooms without making them server admins, make them **host** of that room: a host can already kick viewers and control playback in their own room (they can't kick an admin).
 
 ## Can an admin be locked out or kicked?
 

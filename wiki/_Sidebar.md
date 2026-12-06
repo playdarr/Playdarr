@@ -4,6 +4,7 @@
 
 **Getting started**
 - [Admin Quick Start](Admin-Quick-Start)
+- [Media Server Setup (Plex · Jellyfin · Emby)](Media-Server-Setup)
 - [Becoming an Admin](Becoming-an-Admin)
 - [Configuration Reference](Configuration-Reference)
 

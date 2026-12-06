@@ -149,5 +149,12 @@ describe('settings', () => {
       () => s.set('maxLiveTvRooms', 4),
       err => err.status === 409 && /only supported with Plex/i.test(err.message),
     );
+
+    // Server connection group shows only the active provider's URL/key fields
+    const serverIds = s.list().find(g => g.id === 'server').settings.map(x => x.id);
+    assert.equal(serverIds.includes('jellyfinUrl'), true);
+    assert.equal(serverIds.includes('jellyfinKey'), true);
+    assert.equal(serverIds.includes('plexUrl'), false);
+    assert.equal(serverIds.includes('embyUrl'), false);
   });
 });

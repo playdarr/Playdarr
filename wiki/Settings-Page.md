@@ -45,9 +45,9 @@ Upscaling, sharpening, CPU encoder speed and peak bitrate. These apply to the **
 Intel/AMD hardware encoding, the graphics device, the hardware bitrate and (advanced) a custom encoder option string. These also apply to the next tune. Hardware encoding still needs the GPU passed into the container ([Live TV Administration](Live-TV-Administration#hardware-encoding-intel-or-amd-igpu)).
 
 ### Server connection (read-only)
-Shows how Playdarr is wired: the Plex server address, public address, whether secure cookies are on, the port and the app identifier. These can't be changed here because getting them wrong can lock you out (for example, a wrong public address breaks sign-in), so edit them in `.env`.
+Shows how Playdarr is wired: the active media server (`plex`, `jellyfin`, or `emby`), its LAN address, public address, whether secure cookies are on, and the port. Only the fields for your active `MEDIA_SERVER` are shown. These can't be changed here because getting them wrong can lock you out, so edit them in `.env`.
 
-The **secrets** (Plex token, channel guide token, session secret) show only **Configured** or **Not set**. Their values are never sent to your browser. If a URL contains a username and password, those are stripped from what's displayed.
+The **secrets** (Plex token, Jellyfin/Emby API key, channel guide token, session secret) show only **Configured** or **Not set**. Their values are never sent to your browser. If a URL contains a username and password, those are stripped from what's displayed.
 
 ## Which setting is which variable?
 
@@ -64,7 +64,7 @@ The **secrets** (Plex token, channel guide token, session secret) show only **Co
 | Giphy API key (read-only) | `GIPHY_API_KEY` | After a restart (`.env` only) |
 | GIF content rating | `GIPHY_RATING` | Immediately |
 | Image uploads in chat | `CHAT_UPLOADS` | Immediately |
-| On-demand Plex subtitle search | `SUBTITLE_SEARCH` | Immediately |
+| On-demand subtitle search | `SUBTITLE_SEARCH` | Immediately |
 | HDHomeRun address | `HDHR_IP` | Next tune |
 | HDHomeRun port | `HDHR_PORT` | Next tune |
 | Live TV source | `LIVETV_SOURCE` | Next tune |
@@ -81,13 +81,14 @@ The **secrets** (Plex token, channel guide token, session secret) show only **Co
 | Graphics device | `LIVETV_VAAPI_DEVICE` | Next tune |
 | Hardware video bitrate | `LIVETV_VAAPI_BITRATE` | Next tune |
 | Custom encoder options (advanced) | `LIVETV_VIDEO_ARGS` | Next tune. Video-encoder options only, one value each — the page refuses anything else |
-| Plex server address *(read-only)* | `PLEX_URL` | `.env` only |
+| Media server *(read-only)* | `MEDIA_SERVER` | `.env` only |
+| Plex / Jellyfin / Emby server address *(read-only)* | `PLEX_URL` / `JELLYFIN_URL` / `EMBY_URL` | `.env` only |
 | Public address *(read-only)* | `APP_URL` | `.env` only |
 | Secure cookies *(read-only)* | `COOKIE_SECURE` | `.env` only |
 | Port *(read-only)* | `PORT` | `.env` only |
-| App identifier *(read-only)* | `PLEX_CLIENT_ID` | `.env` only |
-| Plex access token *(read-only, hidden)* | `PLEX_TOKEN` | `.env` only |
-| Channel guide token *(read-only, hidden)* | `LIVETV_PLEX_TOKEN` | `.env` only |
+| App identifier *(read-only, Plex)* | `PLEX_CLIENT_ID` | `.env` only |
+| Plex token / Jellyfin or Emby API key *(read-only, hidden)* | `PLEX_TOKEN` / `JELLYFIN_API_KEY` / `EMBY_API_KEY` | `.env` only |
+| Channel guide token *(read-only, hidden, Plex)* | `LIVETV_PLEX_TOKEN` | `.env` only |
 | Session secret *(read-only, hidden)* | `SESSION_SECRET` | `.env` only |
 
 ## Where it's stored

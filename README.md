@@ -2,7 +2,7 @@
 
 > ⚠️ **Vibe coded.** This entire application was built through conversational prompting with Claude (claude-sonnet-4-6) — no traditional development workflow. The code works, but it has not been audited, formally tested, or reviewed by anyone who would describe themselves as sober. Use accordingly.
 
-Playdarr is a self-hosted watch-party app for Plex. It lets you and your friends stream movies from your Plex server in sync, with real-time chat, reactions, and playback controls — all through a browser, no plugins required.
+Playdarr is a self-hosted watch-party app for **Plex, Jellyfin, and Emby**. It lets you and your friends stream movies and TV shows from your media server in sync, with per-viewer subtitles, real-time chat, reactions, and playback controls — all through a browser, no plugins required.
 
 📺 **On the couch?** [Playdarr for Android TV](https://github.com/tf-anguskong/Playdarr-AndroidTV) brings rooms to Google TV / Android TV.
 
@@ -12,9 +12,9 @@ Playdarr is a self-hosted watch-party app for Plex. It lets you and your friends
 
 ## What is Playdarr?
 
-Playdarr is a self-hosted watch-party app built around Plex. The idea is simple: you own the media, you own the server, and you invite whoever you want to watch with you — no subscriptions, no third-party accounts, no data leaving your infrastructure.
+Playdarr is a self-hosted watch-party app built around **Plex, Jellyfin, and Emby** (`MEDIA_SERVER=plex|jellyfin|emby`, defaulting to `plex`). The idea is simple: you own the media, you own the server, and you invite whoever you want to watch with you — no subscriptions, no third-party accounts, no data leaving your infrastructure.
 
-A Plex user creates a room, shares an invite link, and guests join straight from their browser. Playback is kept in sync across all viewers automatically. Everyone gets chat, reactions, and a shared experience without anyone needing a Plex account except the person hosting.
+A signed-in server user creates a room, shares an invite link, and guests join straight from their browser. Playback is kept in sync across all viewers automatically. Everyone gets chat, reactions, optional per-viewer subtitles, and a shared experience without guests needing a media server account.
 
 ---
 
@@ -22,10 +22,11 @@ A Plex user creates a room, shares an invite link, and guests join straight from
 
 ### Watching
 - **Synchronised playback** — play, pause, and seek are broadcast to everyone in the room; clients drift-correct every 5 seconds using gradual playback rate nudging before falling back to a hard seek
-- **Plex HLS proxy** — transcodes via your local Plex server and routes all HLS traffic through the app server, so your Plex token is never exposed to clients
-- **Movie browser** — searchable, filterable (genre, rating, year) picker for your Plex library, host-only; switch between a poster grid and a compact list view (remembered per browser)
+- **Media server HLS proxy (Plex, Jellyfin, Emby)** — transcodes via your local media server and routes all HLS traffic through Playdarr, so your server token or API key is never exposed to clients
+- **Per-viewer subtitles (`CC`)** — each viewer independently toggles captions on or off, picks embedded/sidecar text tracks or loads a local `.srt`/`.vtt` file, adjusts size/timing offset, and can search/download on-demand subtitles from the media server without burning captions into the shared stream
+- **Movie & TV browser** — searchable, filterable (genre, rating, year) picker for your media library, host-only; switch between a poster grid and a compact list view (remembered per browser)
 - **YouTube rooms** — create a YouTube room instead of a movie room; the host pastes any `youtube.com` or `youtu.be` URL and the video embeds for all viewers via the YouTube IFrame API, fully synchronised; the video title is fetched automatically and shown in the sidebar and room list
-- **Live TV rooms** — watch live television together. The host picks a channel from an EPG guide (Plex supplies the channel list and now-playing programme info, also shown in the channel picker). Video comes **straight from your HDHomeRun** — ffmpeg (bundled in the Docker image) converts the broadcast MPEG-2/AC3 feed to H.264/AAC — and is recorded to a per-room **DVR on disk** (rolling 1 hour). The host controls playback: pause, rewind and seek within the DVR, or hit **Go live**; guests follow, with a "LIVE / -m:ss behind live" readout. A channel change starts a fresh DVR. If no HDHomeRun is configured, Live TV falls back to tuning through Plex's DVR
+- **Live TV rooms *(Plex only)*** — watch live television together (requires `MEDIA_SERVER=plex`; automatically disabled on Jellyfin and Emby). The host picks a channel from an EPG guide (Plex supplies the channel list and now-playing programme info, also shown in the channel picker). Video comes **straight from your HDHomeRun** — ffmpeg (bundled in the Docker image) converts the broadcast MPEG-2/AC3 feed to H.264/AAC — and is recorded to a per-room **DVR on disk** (rolling 1 hour). The host controls playback: pause, rewind and seek within the DVR, or hit **Go live**; guests follow, with a "LIVE / -m:ss behind live" readout. A channel change starts a fresh DVR. If no HDHomeRun is configured, Live TV falls back to tuning through Plex's DVR
 - **Live TV split view** — the host can put up to **4 channels on screen at once** in one Live TV room (side by side, two-over-one, or a 2×2 grid). Everyone sees the same tiled picture, and **each viewer picks which channel they hear** from the sidebar, by clicking a tile's label, or with keys **1–4** (also in fullscreen); the choice is per viewer and remembered for that room. The host adds, changes (✎) or removes (✕) tiles from the sidebar. The whole picture is a single encode, so it costs about one channel's encoder plus a little decoding per extra channel, but **each tile holds a tuner** and counts against `LIVETV_MAX_ROOMS`. Changing a tile's channel keeps the recording, so the room can still rewind past the change. Needs the HDHomeRun source; every channel must have audio. Turn it off or cap it with `LIVETV_SPLIT_MAX` (also on the Settings page)
 - **Picture in Picture** — a PiP button on the player pops the video into a floating window that keeps following the room's play/pause/seek. Viewers who can't control playback (Live TV guests, guests in a locked room) are put straight back in step if they press pause in the PiP window. In Chrome and Edge the PiP window also shows the floating emoji reactions and has the reaction buttons, and YouTube rooms get PiP too (Firefox and Safari: plain video PiP without reactions, and no PiP for YouTube)
 - **Multi-room** — multiple watch parties can run simultaneously, each with their own state
@@ -34,8 +35,8 @@ A Plex user creates a room, shares an invite link, and guests join straight from
 
 > **Who can create rooms?** Only users authenticated against your own Plex server can create rooms or schedule sessions. Playdarr verifies at login that the authenticating Plex account actually has access to the configured `PLEX_URL` — if they don't, they can't log in. Guests (people without a Plex account) can only join via an invite link shared by a Plex user; they cannot create rooms, schedule sessions, or access the lobby independently. A guest can be granted host of an existing room via transfer or auto-migration, but that only gives them control over playback — they still cannot open new rooms.
 
-- **Plex login** — sign in via Plex OAuth; only accounts with verified access to your Plex server can log in and create rooms
-- **Guest invite links** — hosts share a link; guests enter a display name and join without a Plex account; guests cannot see the lobby or create rooms
+- **Media server login** — Plex uses Plex OAuth (and `plex.tv/link` device codes); Jellyfin uses username/password or Quick Connect; Emby uses username/password. Only accounts on your configured media server can log in and create rooms
+- **Guest invite links** — hosts share a link; guests enter a display name and join without a media server account; guests cannot see the lobby or create rooms
 - **Host transfer** — the host can promote any viewer (including guests) to host mid-session, giving them playback control for that room; guests granted host cannot create new rooms or scheduled events
 - **Auto host migration** — if the host leaves and other viewers remain, the room automatically promotes the next best viewer (preferring Plex users over guests) rather than closing
 - **Server-owner admin** — whoever *owns* the Plex server Playdarr is connected to is detected automatically at login (plex.tv marks the account as owner of that server), with no extra config. Admins get an `admin` badge and can close any room, kick any viewer (and block them from rejoining that room) from the lobby or from inside a room, and cancel any scheduled room. Other users, including hosts, can't kick an admin. Sign out and back in after upgrading for the owner flag to be picked up.

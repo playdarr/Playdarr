@@ -19,7 +19,7 @@ async function loadUser() {
   isAdmin = !!user.isAdmin;
   if (isAdmin) {
     document.getElementById('admin-link').style.display = 'inline';
-    document.getElementById('user-name').insertAdjacentHTML('afterend', ' <span class="admin-badge" title="You own the Plex server Playdarr is connected to">admin</span>');
+    document.getElementById('user-name').insertAdjacentHTML('afterend', ' <span class="admin-badge" title="Media server administrator">admin</span>');
     renderRooms(lastRooms);
   }
   document.getElementById('user-name').textContent = user.displayName || user.name;

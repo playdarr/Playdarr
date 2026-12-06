@@ -1159,7 +1159,10 @@ async function loadSubtitlesFor(ratingKey) {
     subTracks = Array.isArray(data.tracks) ? data.tracks : [];
     subCanSearch = !!data.canSearch;
     if (Array.isArray(data.languages)) subSearchLangs = data.languages;
-    if (data.providerName && ccSearchToggle) ccSearchToggle.textContent = `🔍 Search ${data.providerName} for subtitles…`;
+    if (data.providerName) {
+      subProviderName = data.providerName;
+      if (ccSearchToggle) ccSearchToggle.textContent = `🔍 Search ${data.providerName} for subtitles…`;
+    }
     syncSubSearchUi();
     renderCcTracks();
     // Only auto-enable if THIS viewer opted into subtitles in their own browser
@@ -1253,14 +1256,15 @@ document.getElementById('cc-offset-val')?.addEventListener('click', () => nudgeS
 
 document.getElementById('cc-load-local')?.addEventListener('click', () => ccFileEl?.click());
 
-// ── Plex on-demand subtitle search & download ──────────────
+// ── On-demand subtitle search & download ───────────────────
+let subProviderName = 'Plex';
 async function runPlexSubSearch() {
   if (!subMovieKey || !subCanSearch || !ccSearchResults) return;
   const key = subMovieKey;
   const lang = ccSearchLang?.value || 'en';
   const q = ccSearchQ?.value.trim() || '';
   if (ccSearchGo) { ccSearchGo.disabled = true; ccSearchGo.textContent = '…'; }
-  ccSearchResults.innerHTML = '<div class="cc-empty">Searching Plex (OpenSubtitles)…</div>';
+  ccSearchResults.innerHTML = `<div class="cc-empty">Searching ${esc(subProviderName)} for subtitles…</div>`;
   try {
     const params = new URLSearchParams({ language: lang });
     if (q) params.set('q', q);
@@ -1308,7 +1312,7 @@ ccSearchResults?.addEventListener('click', async e => {
   const key = subMovieKey;
   const origHtml = btn.innerHTML;
   ccSearchResults.querySelectorAll('button').forEach(b => { b.disabled = true; });
-  btn.innerHTML = '<span class="cc-search-title">Downloading from Plex…</span>';
+  btn.innerHTML = `<span class="cc-search-title">Downloading from ${esc(subProviderName)}…</span>`;
   try {
     const res = await fetch(`/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(key)}/download`, {
       method: 'POST',
@@ -1325,7 +1329,7 @@ ccSearchResults?.addEventListener('click', async e => {
       if (ccSearchPanel) ccSearchPanel.style.display = 'none';
       showNotif(`CC: Enabled ${data.track.label}`);
     } else {
-      ccSearchResults.innerHTML = '<div class="cc-empty">Plex is still downloading that subtitle — close and reopen CC in a few seconds, or try another result.</div>';
+      ccSearchResults.innerHTML = `<div class="cc-empty">${esc(subProviderName)} is still downloading that subtitle — close and reopen CC in a few seconds, or try another result.</div>`;
     }
   } catch (err) {
     if (subMovieKey === key) {
@@ -1816,7 +1820,7 @@ function renderViewers(viewers) {
         }
         <span class="viewer-name-wrap">${esc(v.name)}${v.isHost ? ' 👑' : ''}${v.isGuest ? ' <span class="guest-tag">guest</span>' : ''}</span>
         ${bufHtml}${driftHtml}
-        ${v.isAdmin ? ' <span class="admin-badge" title="Plex server owner">admin</span>' : ''}
+        ${v.isAdmin ? ' <span class="admin-badge" title="Server admin">admin</span>' : ''}
         ${v.muted ? '<span class="muted-badge" title="Muted in chat">🔇</span>' : ''}
         ${v.socketId !== socket.id && !v.isAdmin && (isAdmin || (isHost && !v.isHost))
           ? `<button class="btn-make-host btn-mute" data-sid="${esc(v.socketId)}" data-muted="${v.muted ? '1' : ''}" title="${v.muted ? 'Let them chat again' : 'Stop them sending chat messages in this room'}">${v.muted ? 'Unmute' : 'Mute'}</button>` : ''}

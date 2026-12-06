@@ -13,11 +13,33 @@ docker compose up -d --force-recreate
 | Variable | Description |
 |---|---|
 | `SESSION_SECRET` | Random secret that signs session cookies (at least 32 characters; the server refuses to start otherwise). Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `MEDIA_SERVER` | Media server backend: `plex` (default), `jellyfin`, or `emby` |
+| `APP_URL` | Public URL of Playdarr. Builds sign-in callbacks **and** the links in Discord messages, calendar files and invite-link preview cards (including their artwork) |
+| `COOKIE_SECURE` | `true` behind HTTPS, `false` for plain HTTP/local dev. Set it to match reality or sign-in will loop |
+
+### Plex (`MEDIA_SERVER=plex`, default)
+
+| Variable | Description |
+|---|---|
 | `PLEX_URL` | Plex server address **as seen from the container**, on your LAN (e.g. `http://192.168.1.100:32400`, or `http://host.docker.internal:32400`). Never your public domain — video must stay on the LAN |
 | `PLEX_TOKEN` | Plex server token (Plex → Settings → Troubleshooting → *Your Plex Token*) |
-| `APP_URL` | Public URL of Playdarr. Builds the Plex sign-in callback **and** the links in Discord messages, calendar files and invite-link preview cards (including their artwork) |
-| `COOKIE_SECURE` | `true` behind HTTPS, `false` for plain HTTP/local dev. Set it to match reality or sign-in will loop |
-| `PLEX_CLIENT_ID` | A unique, stable identifier for this app in Plex sign-in (any string, e.g. `my-playdarr`). **The server refuses to start without it.** Keep it the same once set |
+| `PLEX_CLIENT_ID` | A unique, stable identifier for this app in Plex sign-in (any string, e.g. `my-playdarr`). **Required when using Plex.** Keep it the same once set |
+
+### Jellyfin (`MEDIA_SERVER=jellyfin`)
+
+| Variable | Description |
+|---|---|
+| `JELLYFIN_URL` | Jellyfin server LAN address as seen from the container (e.g. `http://host.docker.internal:8096`) |
+| `JELLYFIN_API_KEY` | API key from Jellyfin *Dashboard → API Keys* (used for library browsing and HLS streaming) |
+| `JELLYFIN_USER_ID` | *(Optional)* Specific Jellyfin admin user ID to browse libraries as; auto-detected if omitted |
+
+### Emby (`MEDIA_SERVER=emby`)
+
+| Variable | Description |
+|---|---|
+| `EMBY_URL` | Emby server LAN address as seen from the container (e.g. `http://host.docker.internal:8096`) |
+| `EMBY_API_KEY` | API key from Emby *Settings → Advanced → API Keys* (used for library browsing and HLS streaming) |
+| `EMBY_USER_ID` | *(Optional)* Specific Emby admin user ID to browse libraries as; auto-detected if omitted |
 
 ## Server
 
@@ -31,8 +53,8 @@ docker compose up -d --force-recreate
 | `WORD_FILTER_ALLOW` | — | Comma-separated words to always allow (false positives) |
 | `GIPHY_API_KEY` | — | Turns on GIFs in chat. Create an app at developers.giphy.com and choose **API** (not SDK). A new key is a rate-limited beta key (about 100 calls an hour; Playdarr caches searches for 10 minutes); apply for a production key if that's not enough |
 | `GIPHY_RATING` | `pg-13` | Most mature GIFs allowed: `g`, `pg`, `pg-13` or `r` |
-| `CHAT_UPLOADS` | `all` | Who may paste/upload images in chat: `all` (guests too), `plex` (signed-in Plex users) or `off` |
-| `SUBTITLE_SEARCH` | `all` | Who may search and download on-demand subtitles via Plex (OpenSubtitles) in the CC menu: `all` (guests too), `plex` (signed-in Plex users) or `off` |
+| `CHAT_UPLOADS` | `all` | Who may paste/upload images in chat: `all` (guests too), `plex` (signed-in server users only) or `off` |
+| `SUBTITLE_SEARCH` | `all` | Who may search and download on-demand subtitles in the CC menu (Plex OpenSubtitles or Jellyfin/Emby subtitle plugins): `all` (guests too), `plex` (signed-in server users only) or `off` |
 | `DATA_PATH` | `/data` | Where Playdarr stores sessions, schedules, webhooks, people and recordings. In Docker this is the `sessions` volume |
 
 ## Room types

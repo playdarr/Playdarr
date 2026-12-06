@@ -513,7 +513,7 @@ function renderPeople() {
       ${p.picture ? `<img class="admin-avatar" src="${esc(p.picture)}" alt="">` : `<div class="admin-avatar admin-avatar-none">${esc((p.nickname || p.name || '?')[0].toUpperCase())}</div>`}
       <div class="admin-row-main">
         <div class="admin-row-title">${esc(p.nickname || p.name)}${p.online ? ' <span class="admin-online" title="Connected now"></span>' : ''}</div>
-        <div class="admin-row-sub">${p.nickname ? `Plex name: ${esc(p.name)} · ` : 'No nickname set · '}${p.online ? 'online now' : `last seen ${esc(ago(p.lastSeen))}`}${p.logins ? ` · ${p.logins} sign-in${p.logins === 1 ? '' : 's'}` : ''} · first seen ${esc(new Date(p.firstSeen).toLocaleDateString())}</div>
+        <div class="admin-row-sub">${p.nickname ? `Account: ${esc(p.name)} · ` : 'No nickname set · '}${p.online ? 'online now' : `last seen ${esc(ago(p.lastSeen))}`}${p.logins ? ` · ${p.logins} sign-in${p.logins === 1 ? '' : 's'}` : ''} · first seen ${esc(new Date(p.firstSeen).toLocaleDateString())}</div>
       </div>
       <div class="admin-row-actions">
         <button class="btn-make-host" data-rename="${esc(p.id)}" data-name="${esc(p.nickname || p.name)}">Rename</button>

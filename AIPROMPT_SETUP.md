@@ -4,15 +4,15 @@
 
 > Read https://github.com/tf-anguskong/Playdarr/blob/master/AIPROMPT_SETUP.md and help me install Playdarr.
 
-> **Before you start: you need a working Plex Media Server on your local network (LAN).** Playdarr doesn't include or install Plex. It connects to a Plex server you already run, streams from its libraries and signs people in with Plex accounts. Plex must already be installed, signed in to your Plex account and have at least one library, on a machine the Playdarr host can reach over the LAN. If you don't have that yet, set up Plex first (plex.tv → *Plex Media Server*) and come back.
+> **Before you start: you need a working Plex, Jellyfin, or Emby server on your local network (LAN).** Playdarr doesn't include or install a media server. It connects to a Plex, Jellyfin, or Emby server you already run, streams from its libraries, and signs people in with accounts on that server. Your media server must already be installed and have at least one library on a machine the Playdarr host can reach over the LAN. *(Note: Live TV rooms are only supported with Plex.)*
 
-**For the assistant:** everything below is written for you. Walk the user through installing Playdarr, a self-hosted watch-party web app for Plex, one step at a time. Ask the interview questions first, then carry out (or tell the user to carry out) each step, and check it worked before moving on. The [README](README.md) and the [Admin Guide](wiki/Home.md) have more detail; this file is the short path.
+**For the assistant:** everything below is written for you. Walk the user through installing Playdarr, a self-hosted watch-party web app for Plex, Jellyfin, and Emby, one step at a time. Ask the interview questions first, then carry out (or tell the user to carry out) each step, and check it worked before moving on. The [README](README.md) and the [Admin Guide](wiki/Home.md) have more detail; this file is the short path.
 
 ---
 
 ## Rules for the assistant
 
-- **Secrets stay out of chat.** `PLEX_TOKEN`, `SESSION_SECRET` and `GIPHY_API_KEY` belong only in the `.env` file. If you can run commands on the user's machine, generate `SESSION_SECRET` yourself and write it straight into `.env`. Ask the user to paste their Plex token into `.env` themselves rather than into the conversation, and never repeat a secret back.
+- **Secrets stay out of chat.** `PLEX_TOKEN`, `JELLYFIN_API_KEY`, `EMBY_API_KEY`, `SESSION_SECRET` and `GIPHY_API_KEY` belong only in the `.env` file. If you can run commands on the user's machine, generate `SESSION_SECRET` yourself and write it straight into `.env`. Ask the user to paste their server token / API key into `.env` themselves rather than into the conversation, and never repeat a secret back.
 - **Never commit `.env`.** It's already in `.gitignore`; keep it that way.
 - **One step at a time.** Confirm each step's check passes before the next. Most failed installs are a wrong `PLEX_URL`, `APP_URL` or `COOKIE_SECURE`.
 - **Don't open ports or change firewall/router settings** without the user saying so. Exposing Playdarr to the internet is optional and is the user's decision.
@@ -25,14 +25,14 @@
 
 Ask these before changing anything. The answers decide the values in step 3.
 
-0. **Do they already have a Plex Media Server running on their LAN,** signed in to their Plex account (ideally as the owner) and with at least one movie or TV library? **This is required.** Playdarr is an add-on to an existing Plex server, not a replacement for it. If the answer is no, stop and help them install and set up Plex Media Server first. Don't continue with Playdarr until Plex is up and playing media on its own.
+0. **Which media server do they already have running on their LAN — Plex, Jellyfin, or Emby —** with at least one movie or TV library? **This is required.** Playdarr is an add-on to an existing media server, not a replacement for it. If they don't have one yet, stop and help them set up their media server first.
 1. **Which machine will run Playdarr,** and what OS (Linux, Windows, macOS, a NAS, Unraid, a Proxmox LXC…)? Is Docker with Compose installed? (Docker is strongly recommended; Node.js 18+ also works.)
-2. **Where is Plex?** On that same machine (installed directly or in its own container), or on another machine on the LAN? What is its LAN IP?
+2. **Where is the media server?** On that same machine (installed directly or in its own container), or on another machine on the LAN? What is its LAN IP and port (usually `32400` for Plex, `8096` for Jellyfin/Emby)?
 3. **Who will watch?** Only people on the home network, or friends over the internet? If over the internet: do they already have a domain and a reverse proxy (NGINX, NGINX Proxy Manager, Caddy, Traefik) or a tunnel (Tailscale, Cloudflare Tunnel) with HTTPS?
-4. **Live TV?** Do they have an HDHomeRun tuner set up as a DVR in Plex? How many tuners does it have? Does the Docker host have an Intel or AMD integrated GPU (Linux only) for hardware encoding?
+4. **Live TV? *(Plex only)*** Only ask if using Plex: do they have an HDHomeRun tuner set up as a DVR in Plex? How many tuners does it have? Does the Docker host have an Intel or AMD integrated GPU (Linux only) for hardware encoding? *(Live TV rooms are automatically disabled with Jellyfin and Emby.)*
 5. **Optional extras:** GIFs in chat (needs a free Giphy API key), default time zone for scheduled nights (e.g. `America/New_York`).
 
-Only the **Plex server owner's** account becomes the Playdarr admin, and only accounts with access to that Plex server can sign in and create rooms. Guests join by invite link without a Plex account. Mention this if the user expects something else.
+On Plex, the **server owner** becomes the Playdarr admin; on Jellyfin and Emby, any **server administrator** account (`IsAdministrator`) becomes a Playdarr admin. Only accounts on the configured media server can sign in and create rooms; guests join by invite link without an account. Mention this if the user expects something else.
 
 ---
 
@@ -67,11 +67,12 @@ Fill in `.env`. The required values:
 | Variable | What to set |
 |---|---|
 | `SESSION_SECRET` | 64 random hex characters (at least 32 characters, or the server won't start). Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` or `openssl rand -hex 32`. |
-| `PLEX_URL` | Plex's **LAN** address *as seen from inside the container*; see the table below. **Never** the public/external Plex address: video would loop out through the internet and back. |
-| `PLEX_TOKEN` | The user's Plex token. In Plex Web, open any item → *⋯* → *Get Info* → *View XML*; the token is the `X-Plex-Token=` value in the URL. (Plex's support article "Finding an authentication token" has other ways.) |
-| `PLEX_CLIENT_ID` | Any stable, unique string, e.g. `playdarr-<their-name>`. Required; don't change it later. |
-| `APP_URL` | The exact address people will type to open Playdarr; see the second table. Plex sign-in redirects back here, and invite links use it. |
+| `MEDIA_SERVER` | `plex` (default), `jellyfin`, or `emby`. |
+| `APP_URL` | The exact address people will type to open Playdarr; see the second table. Sign-in redirects and invite links use it. |
 | `COOKIE_SECURE` | `true` only if Playdarr is served over **https**; `false` for plain `http://`. Getting this wrong makes sign-in silently bounce back to the login page. |
+| **If `MEDIA_SERVER=plex`:** | `PLEX_URL` (LAN address, e.g. `http://host.docker.internal:32400`), `PLEX_TOKEN` (Plex Web → item → *⋯* → *Get Info* → *View XML* → `X-Plex-Token=`), and `PLEX_CLIENT_ID` (any stable unique string, e.g. `playdarr-<name>`). |
+| **If `MEDIA_SERVER=jellyfin`:** | `JELLYFIN_URL` (LAN address, e.g. `http://host.docker.internal:8096`) and `JELLYFIN_API_KEY` (Jellyfin *Dashboard → API Keys*). |
+| **If `MEDIA_SERVER=emby`:** | `EMBY_URL` (LAN address, e.g. `http://host.docker.internal:8096`) and `EMBY_API_KEY` (Emby *Settings → Advanced → API Keys*). |
 
 **`PLEX_URL`, by where Plex runs:**
 

@@ -1,12 +1,14 @@
 # Becoming an Admin
 
-Playdarr has **one kind of admin: the owner of the Plex server it's connected to.** There is no admin password, no user table to edit and no environment variable to set.
+Playdarr detects admins automatically from your media server — there is no separate admin password or user table to configure:
+
+- **Plex (`MEDIA_SERVER=plex`):** the **owner** of the Plex server Playdarr is connected to.
+- **Jellyfin / Emby (`MEDIA_SERVER=jellyfin` or `emby`):** any account with **Administrator** permission (`Policy.IsAdministrator`) on your Jellyfin or Emby server.
 
 ## How it works
 
-1. At sign-in, Playdarr asks Plex for the list of servers the signing-in account can access (`plex.tv` resources).
-2. It finds the entry matching *your* server (by the server's unique machine identifier, read from `PLEX_URL`).
-3. If Plex marks that entry as `owned`, the session is flagged as admin.
+1. **Plex:** at sign-in, Playdarr checks your `plex.tv` resources list for the server matching `PLEX_URL`'s machine identifier; if Plex marks it `owned`, the session is flagged as admin.
+2. **Jellyfin / Emby:** at sign-in (username/password or Jellyfin Quick Connect), Playdarr checks `User.Policy.IsAdministrator` returned by your server.
 
 The flag is stored **in the server-side session**, never in anything the browser can change. Every admin action (`/admin`, `/api/admin/*`, closing rooms, kicking viewers, cancelling anyone's schedule) is checked against it again on the server.
 

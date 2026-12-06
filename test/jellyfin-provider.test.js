@@ -63,9 +63,12 @@ describe('jellyfin provider', () => {
 
   it('scopes HLS proxy URLs and guests strictly to the active video and PlaySessionId', () => {
     const prevUrl = process.env.JELLYFIN_URL;
+    const prevKey = process.env.JELLYFIN_API_KEY;
     process.env.JELLYFIN_URL = 'http://192.168.1.50:8096';
+    process.env.JELLYFIN_API_KEY = 'secret-test-key';
     try {
       const cfg = jellyfin.proxyConfig();
+      assert.match(cfg.extraHeaders?.Authorization || '', /^MediaBrowser .*Token="secret-test-key"$/);
       const ok = resolveProxyUrl(cfg.baseUrl, 'Videos/abc123/hls1/main/0.ts', cfg.allowedPathRe);
       assert.equal(ok?.toString(), 'http://192.168.1.50:8096/Videos/abc123/hls1/main/0.ts');
 
@@ -83,6 +86,8 @@ describe('jellyfin provider', () => {
     } finally {
       if (prevUrl === undefined) delete process.env.JELLYFIN_URL;
       else process.env.JELLYFIN_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.JELLYFIN_API_KEY;
+      else process.env.JELLYFIN_API_KEY = prevKey;
     }
   });
 });

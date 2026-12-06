@@ -506,7 +506,7 @@ const bufferingLimiter     = makeSocketRateLimiter(10, 2000); // 10 buffering ev
  * kind 'movie' → a movie ratingKey; kind 'tv' → an episode ratingKey.
  */
 async function preloadRoom(room, { kind, ratingKey } = {}) {
-  if (!/^\d+$/.test(String(ratingKey))) throw new Error('bad ratingKey');
+  if (!plex.isValidId(ratingKey)) throw new Error('bad ratingKey');
   const item = await plex.getMovieDetails(String(ratingKey));
   const partId = item?.Media?.[0]?.Part?.[0]?.id;
   if (!item || partId == null) throw new Error('item has no playable media');

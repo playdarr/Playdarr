@@ -9,18 +9,13 @@
 // viewers turning on the same track share one Plex fetch. Image-based tracks (PGS, VOBSUB) are listed
 // as unsupported so the UI can explain why they can't be toggled individually.
 
-const axios = require('axios');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
 const plex = require('./plex');
-
-const PLEX_URL   = () => process.env.PLEX_URL || '';
-const PLEX_TOKEN = () => process.env.PLEX_TOKEN || '';
 
 const TEXT_CODECS  = new Set(['srt', 'subrip', 'webvtt', 'vtt', 'ass', 'ssa', 'mov_text', 'tx3g', 'ttml', 'smi']);
 const IMAGE_CODECS = new Set(['pgs', 'hdmv_pgs_subtitle', 'vobsub', 'dvd_subtitle', 'dvb_subtitle', 'xsub']);
 
-// ISO 639-1 codes accepted by Plex's on-demand subtitle search (/library/metadata/:id/subtitles?language=...)
+// ISO 639-1 codes accepted by subtitle search
 const SEARCH_LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Spanish' },
@@ -46,7 +41,6 @@ const VTT_TTL_MS        = 2 * 60 * 60 * 1000;
 const SEARCH_TTL_MS     = 10 * 60 * 1000;
 const MAX_VTT_CACHE     = 40;
 const MAX_SEARCH_CACHE  = 200;
-const FFMPEG_TIMEOUT_MS = 25_000;
 
 const metaCache      = new Map(); // ratingKey -> { at, partKey, tracks }
 const vttCache       = new Map(); // `${ratingKey}:${streamId}` -> { at, vtt }
@@ -336,32 +330,26 @@ function parseSearchResults(ratingKey, data) {
   return results.slice(0, 20);
 }
 
-/** Ask Plex to search OpenSubtitles for on-demand subtitles for `ratingKey`. */
+/** Ask the media server to search for on-demand subtitles for `ratingKey`. */
 async function searchPlex(ratingKey, { language = 'en', hearingImpaired = 0, forced = 0, title = '' } = {}) {
   ratingKey = String(ratingKey);
   const lang = VALID_LANGS.has(String(language).toLowerCase()) ? String(language).toLowerCase() : 'en';
   const hi = [0, 1, 2, 3].includes(Number(hearingImpaired)) ? Number(hearingImpaired) : 0;
   const fo = [0, 1, 2, 3].includes(Number(forced)) ? Number(forced) : 0;
-  const params = {
-    'X-Plex-Token': PLEX_TOKEN(),
+  const cleanTitle = String(title || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80);
+
+  const data = await plex.searchRemoteSubtitles(ratingKey, {
     language: lang,
     hearingImpaired: hi,
     forced: fo,
-  };
-  const cleanTitle = String(title || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80);
-  if (cleanTitle) params.title = cleanTitle;
-
-  const { data } = await axios.get(`${PLEX_URL()}/library/metadata/${ratingKey}/subtitles`, {
-    params,
-    headers: { Accept: 'application/json' },
-    timeout: 15_000,
+    title: cleanTitle,
   });
   return parseSearchResults(ratingKey, data);
 }
 
 /**
- * Trigger Plex to download a search candidate onto `ratingKey` and poll briefly until Plex
- * attaches the new subtitle stream to the item's metadata. Returns `{ tracks, track }`.
+ * Trigger the media server to download a search candidate onto `ratingKey` and poll briefly until
+ * the new subtitle stream attaches to the item's metadata. Returns `{ tracks, track }`.
  */
 async function downloadFromPlex(ratingKey, candidateId, urlBase) {
   ratingKey = String(ratingKey);
@@ -376,13 +364,9 @@ async function downloadFromPlex(ratingKey, candidateId, urlBase) {
   const before = await getItemInfo(ratingKey, { fresh: true });
   const beforeIds = new Set(before.tracks.map(t => t.id));
 
-  await axios.put(`${PLEX_URL()}/library/metadata/${ratingKey}/subtitles`, null, {
-    params: { 'X-Plex-Token': PLEX_TOKEN(), key: cand.key },
-    headers: { Accept: 'application/json' },
-    timeout: 15_000,
-  });
+  await plex.downloadRemoteSubtitle(ratingKey, cand);
 
-  // Plex downloads asynchronously — poll metadata for up to ~12s until the new Stream appears
+  // Downloads are asynchronous — poll metadata for up to ~12s until the new Stream appears
   let latest = before;
   let added = null;
   for (let attempt = 0; attempt < 16; attempt++) {
@@ -397,36 +381,6 @@ async function downloadFromPlex(ratingKey, candidateId, urlBase) {
     ? publicTracks.find(t => t.id === added.id)
     : publicTracks.find(t => t.supported && (!cand.languageCode || t.languageCode === cand.languageCode)) || null;
   return { tracks: publicTracks, track: picked, pending: !added };
-}
-
-function extractWithFfmpeg(partUrl, streamIndex) {
-  return new Promise((resolve, reject) => {
-    const args = [
-      '-hide_banner', '-loglevel', 'error', '-nostdin',
-      '-i', partUrl,
-      '-vn', '-an', '-map', `0:${streamIndex}`,
-      '-c:s', 'webvtt', '-f', 'webvtt', 'pipe:1',
-    ];
-    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    const chunks = [];
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) { settled = true; proc.kill('SIGKILL'); reject(new Error('Subtitle extraction timed out')); }
-    }, FFMPEG_TIMEOUT_MS);
-
-    proc.stdout.on('data', c => chunks.push(c));
-    proc.on('error', err => {
-      if (!settled) { settled = true; clearTimeout(timer); reject(err); }
-    });
-    proc.on('close', code => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      const out = Buffer.concat(chunks).toString('utf8');
-      if (code === 0 && out.trim()) resolve(toWebVtt(out, 'vtt'));
-      else reject(new Error(`ffmpeg exited with code ${code}`));
-    });
-  });
 }
 
 function putVttCache(cacheKey, vtt) {
@@ -453,33 +407,9 @@ async function getVtt(ratingKey, streamId) {
     const track = tracks.find(t => t.id === streamId);
     if (!track || !track.supported) return null;
 
-    // 1. Prefer Plex's stream endpoint (instant for external sidecars and Plex-extracted text subs)
-    const streamPath = track.key || `/library/streams/${track.id}`;
-    try {
-      const res = await axios.get(`${PLEX_URL()}${streamPath}`, {
-        params: { 'X-Plex-Token': PLEX_TOKEN() },
-        responseType: 'text',
-        transformResponse: [data => data],
-        timeout: 15_000,
-      });
-      if (typeof res.data === 'string' && res.data.trim()) {
-        const vtt = toWebVtt(res.data, track.codec);
-        putVttCache(cacheKey, vtt);
-        return vtt;
-      }
-    } catch (err) {
-      if (!partKey || track.index == null) throw err;
-    }
-
-    // 2. Fallback for embedded container tracks Plex didn't expose via /library/streams/:id
-    if (partKey && track.index != null) {
-      const sep = partKey.includes('?') ? '&' : '?';
-      const partUrl = `${PLEX_URL()}${partKey}${sep}X-Plex-Token=${encodeURIComponent(PLEX_TOKEN())}`;
-      const vtt = await extractWithFfmpeg(partUrl, track.index);
-      putVttCache(cacheKey, vtt);
-      return vtt;
-    }
-    return null;
+    const vtt = await plex.fetchSubtitleVtt(ratingKey, track, partKey, toWebVtt);
+    if (vtt) putVttCache(cacheKey, vtt);
+    return vtt;
   })().finally(() => { pendingFetches.delete(cacheKey); });
 
   pendingFetches.set(cacheKey, task);

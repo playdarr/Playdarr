@@ -127,6 +127,7 @@ const DEFS = [
     validate: v => { parseVideoArgs(v); } },   // allow-listed encoder options only (ffmpeg-args.js)
 
   // ── Server connection (read-only) ──
+  { id: 'mediaServer', group: 'server', env: 'MEDIA_SERVER',  type: 'info', fallback: 'plex', label: 'Media server', description: 'Which media server Playdarr connects to (plex, jellyfin, or emby).' },
   { id: 'plexUrl',     group: 'server', env: 'PLEX_URL',      type: 'info', urlHost: true, label: 'Plex server address', description: 'Where Playdarr reaches your Plex server. Use its address on your own network, not your public domain.' },
   { id: 'publicUrl',   group: 'server', env: 'APP_URL',       type: 'info', label: 'Public address', description: 'The address people use to reach Playdarr. It builds sign-in redirects, invite links and Discord messages.' },
   { id: 'secureCookies', group: 'server', env: 'COOKIE_SECURE', type: 'info', boolInfo: true, label: 'Secure cookies', description: 'On when Playdarr is served over HTTPS. Sign-in will loop if this does not match how you serve the site.' },

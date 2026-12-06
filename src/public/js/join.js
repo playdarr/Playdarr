@@ -34,3 +34,10 @@ document.getElementById('join-btn').addEventListener('click', joinRoom);
 document.getElementById('guest-name').addEventListener('keydown', e => {
   if (e.key === 'Enter') joinRoom();
 });
+
+fetch('/api/config').then(r => r.json()).then(cfg => {
+  const link = document.getElementById('join-provider-link');
+  const label = document.getElementById('join-provider-label');
+  if (label && cfg.providerName) label.textContent = `Sign in with ${cfg.providerName} instead`;
+  if (link && cfg.authMode === 'credentials') link.href = '/login';
+}).catch(() => {});

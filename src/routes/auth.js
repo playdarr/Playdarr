@@ -7,11 +7,12 @@ const { encryptToken, decryptToken } = require('../tokenCrypto');
 const { sanitizeText } = require('../sanitize');
 const wordfilter = require('../wordfilter');
 const users = require('../users');
+const provider = require('../providers');
 
-if (!process.env.PLEX_CLIENT_ID) {
+if (provider.type === 'plex' && !process.env.PLEX_CLIENT_ID) {
   throw new Error('PLEX_CLIENT_ID env var must be set (use a unique stable identifier for your app)');
 }
-const CLIENT_ID = process.env.PLEX_CLIENT_ID;
+const CLIENT_ID = process.env.PLEX_CLIENT_ID || `playdarr-${provider.type}`;
 const PLEX_PRODUCT = 'Playdarr';
 const PLEX_API    = 'https://plex.tv/api/v2';
 
@@ -225,9 +226,90 @@ router.post('/guest-join', express.json(), (req, res) => {
   });
 });
 
+/** Store a signed-in Jellyfin/Emby account on a freshly regenerated session. */
+function finishCredentialsSignIn(req, acct) {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate(regenErr => {
+      if (regenErr) return reject(regenErr);
+      const known = users.touch({ id: acct.id, name: acct.name, picture: acct.picture }, { login: true });
+      req.session.user = {
+        id: acct.id,
+        name: acct.name,
+        displayName: known.nickname || undefined,
+        picture: acct.picture || null,
+        plexToken: encryptToken(acct.token),
+        isGuest: false,
+        isAdmin: !!acct.isAdmin,
+      };
+      if (acct.isAdmin) console.log(`[Auth] ${acct.name} signed in as ${provider.name} administrator`);
+      req.session.save(err => (err ? reject(err) : resolve()));
+    });
+  });
+}
+
+// Direct username/password sign-in (Jellyfin & Emby)
+router.post('/login', express.json(), async (req, res) => {
+  if (provider.authMode !== 'credentials' || typeof provider.authenticate !== 'function') {
+    return res.status(404).json({ error: 'Password login is not enabled for this server' });
+  }
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  if (!username) return res.status(400).json({ error: 'Username is required' });
+  try {
+    const acct = await provider.authenticate(username, password);
+    await finishCredentialsSignIn(req, acct);
+    res.json({ ok: true });
+  } catch (err) {
+    const status = err.response?.status;
+    console.warn(`[Auth/${provider.name}] login failed for "${username}":`, status || err.message);
+    if (status === 401 || status === 403 || err.message === 'Invalid credentials') {
+      return res.status(401).json({ error: `Invalid ${provider.name} username or password` });
+    }
+    res.status(502).json({ error: `Could not reach ${provider.name} server` });
+  }
+});
+
+// Jellyfin Quick Connect (optional TV / passwordless pairing)
+router.post('/quickconnect', async (req, res) => {
+  if (!provider.supportsQuickConnect || typeof provider.initiateQuickConnect !== 'function') {
+    return res.status(404).json({ error: 'Quick Connect is not available on this server' });
+  }
+  try {
+    const qc = await provider.initiateQuickConnect();
+    req.session.quickConnect = { secret: qc.secret, expiresAt: Date.now() + 10 * 60 * 1000 };
+    await new Promise((resolve, reject) => req.session.save(err => (err ? reject(err) : resolve())));
+    res.json({ code: qc.code, expiresAt: req.session.quickConnect.expiresAt });
+  } catch (err) {
+    console.error('[Auth/Jellyfin] Quick Connect initiate error:', err.response?.status || err.message);
+    res.status(502).json({ error: 'Quick Connect is unavailable or turned off on your Jellyfin server' });
+  }
+});
+
+async function quickConnectStatus(req, res) {
+  if (!provider.supportsQuickConnect || typeof provider.checkQuickConnect !== 'function') {
+    return res.status(404).json({ error: 'Quick Connect is not available on this server' });
+  }
+  const qc = req.session?.quickConnect;
+  if (!qc) return res.status(404).json({ error: 'No Quick Connect session in progress' });
+  if (Date.now() > qc.expiresAt) {
+    delete req.session.quickConnect;
+    return res.status(410).json({ error: 'The code expired — request a new one' });
+  }
+  try {
+    const acct = await provider.checkQuickConnect(qc.secret);
+    if (!acct) return res.json({ pending: true });
+    await finishCredentialsSignIn(req, acct);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[Auth/Jellyfin] Quick Connect status error:', err.response?.status || err.message);
+    res.status(502).json({ error: 'Could not check Quick Connect status' });
+  }
+}
+
 router.post('/logout', (req, res) => {
   req.session.destroy(() => res.redirect('/login'));
 });
 
 module.exports = router;
 module.exports.deviceStatus = deviceStatus;
+module.exports.quickConnectStatus = quickConnectStatus;

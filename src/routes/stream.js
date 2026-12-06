@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const liveTvManager = require('../livetv-manager');
 const subtitles = require('../subtitles');
+const provider = require('../providers');
 
 const subSearchLimiter = rateLimit({
   windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
@@ -58,25 +59,14 @@ setInterval(() => {
 }, 30 * 60 * 1000).unref(); // run every 30 minutes
 
 // For live TV, keepalive is handled by the LiveRelay in live-relay.js.
-// This function covers non-live sessions (movies, TV shows) — it sends
-// /:/timeline to prevent the Plex transcode session from being cleaned up.
-function startKeepalive(cacheKey, sessionId, ratingKey, isLive, plexBaseUrl, plexToken) {
-  if (isLive) return; // relay handles live TV keepalive
+// This function covers non-live sessions (movies, TV shows) — delegates to the active provider.
+function startKeepalive(cacheKey, session) {
+  if (session.isLive) return; // relay handles live TV keepalive
   stopKeepalive(cacheKey);
+  if (provider.type !== 'plex') return; // Jellyfin/Emby don't require 3s timeline keepalives
   const startedAt = Date.now();
   const timer = setInterval(() => {
-    axios.get(`${plexBaseUrl}/:/timeline`, {
-      params: {
-        'X-Plex-Token': plexToken,
-        'X-Plex-Client-Identifier': CLIENT_ID,
-        'X-Plex-Session-Identifier': sessionId,
-        ratingKey,
-        key: `/library/metadata/${ratingKey}`,
-        state: 'playing',
-        time: Date.now() - startedAt,
-        hasMDE: 1
-      }
-    }).catch(() => {});
+    provider.keepaliveHls(session, Date.now() - startedAt);
   }, KEEPALIVE_MS);
   keepaliveTimers.set(cacheKey, timer);
 }
@@ -88,24 +78,12 @@ function stopKeepalive(cacheKey) {
 
 
 function clearRoomManifest(roomId) {
-  // Plex's /transcode/universal/stop takes the *transcode* session key (the id in the manifests' session/<id>/ URLs),
-  // not our X-Plex-Session-Identifier — stopping by the latter is a no-op, and a transcode left running makes Plex
-  // refuse every new session for that title (400) until it times out.
   const transcodeKeys = [...(roomTranscodeSessions.get(roomId) || [])];
   for (const key of manifestCache.keys()) {
     if (key.startsWith(roomId + '-')) {
       stopKeepalive(key);
-      // Fire-and-forget: stop the Plex transcode session so the next
-      // fetchManifest() starts a clean session rather than reusing a
-      // potentially stuck/terminating one with the same session ID.
       const session = activeSessions.get(key);
-      if (session) {
-        for (const id of [session.sessionId, ...(session.isLive ? [] : transcodeKeys)]) {
-          axios.get(`${session.plexBaseUrl}/video/:/transcode/universal/stop`, {
-            params: { 'X-Plex-Token': session.plexToken, session: id }, timeout: 5000
-          }).catch(() => {}); // ignore errors — best effort
-        }
-      }
+      if (session) provider.stopHls(session, transcodeKeys);
       manifestCache.delete(key);
       activeSessions.delete(key);
     }
@@ -118,28 +96,33 @@ function clearRoomManifest(roomId) {
 
 
 // ── M3U8 URL rewriting ─────────────────────────────────────
-// Rewrites Plex-internal URLs so all HLS traffic routes through
+// Rewrites media-server-internal URLs so all HLS traffic routes through
 // our proxy. baseDir is the directory of the m3u8 being rewritten,
 // needed to resolve relative segment paths (no leading slash).
 
 function rewritePlexUrl(url, baseDir, proxyPrefix = '/api/stream/proxy') {
   try {
-    let plexPath;
+    let mediaPath;
     if (url.startsWith('http')) {
       const u = new URL(url);
       u.searchParams.delete('X-Plex-Token');
-      plexPath = u.pathname + (u.search && u.search !== '?' ? u.search : '');
+      u.searchParams.delete('api_key');
+      mediaPath = u.pathname + (u.search && u.search !== '?' ? u.search : '');
     } else if (url.startsWith('/')) {
       const u = new URL(`http://x${url}`);
       u.searchParams.delete('X-Plex-Token');
-      plexPath = u.pathname + (u.search && u.search !== '?' ? u.search : '');
+      u.searchParams.delete('api_key');
+      mediaPath = u.pathname + (u.search && u.search !== '?' ? u.search : '');
     } else if (baseDir) {
-      // Relative path — resolve against the directory of the parent m3u8
-      plexPath = baseDir + url;
+      // Relative path — resolve against the directory of the parent m3u8, stripping embedded api_key/token if present
+      const u = new URL(`http://x${baseDir}${url}`);
+      u.searchParams.delete('X-Plex-Token');
+      u.searchParams.delete('api_key');
+      mediaPath = u.pathname + (u.search && u.search !== '?' ? u.search : '');
     } else {
       return url;
     }
-    return `${proxyPrefix}${plexPath}`;
+    return `${proxyPrefix}${mediaPath}`;
   } catch {
     return url;
   }
@@ -158,58 +141,19 @@ function rewriteM3u8(content, baseDir, proxyPrefix = '/api/stream/proxy') {
 }
 
 
-// ── Shared Plex transcode helper ───────────────────────────
-// Extracted so the route handler and prewarmManifest share the same logic.
-async function callPlexStartM3u8({ plexBaseUrl, plexToken, sessionId, ratingKey, proxyPrefix, offsetMs = 0, playbackSessionId = null, bgSessionId = null }) {
-  const params = {
-    'X-Plex-Token': plexToken,
-    'X-Plex-Client-Identifier': CLIENT_ID,
-    'X-Plex-Session-Identifier': sessionId,
-    'X-Plex-Product': 'Playdarr',
-    'X-Plex-Platform': 'Chrome',
-    'X-Plex-Platform-Version': '120.0',
-    'X-Plex-Device': 'Windows',
-    'X-Plex-Device-Name': 'Playdarr',
-    'X-Plex-Version': '1.0.0',
-    hasMDE: '1',
-    path: `/library/metadata/${ratingKey}`,
-    videoResolution: '1920x1080',
-    maxVideoBitrate: '8000',
-    videoCodec: 'h264',
-    audioCodec: 'aac',
-    protocol: 'hls',
-    subtitles: 'none',
-    copyts: '1',
-    mediaIndex: '0',
-    partIndex: '0',
-    fastSeek: '1',
-    // Include session UUIDs in the start request so Plex can associate subsequent
-    // keepalive calls (background polls, timeline) with this specific playback session.
-    // Native Plex sends matching UUIDs in both start.mpd and all keepalive requests.
-    ...(playbackSessionId ? { 'X-Plex-Playback-Session-Id': playbackSessionId } : {}),
-    ...(bgSessionId       ? { 'X-Plex-Session-Id': bgSessionId }               : {}),
-    ...(offsetMs > 0 ? { offset: offsetMs } : {})
-  };
-  // Build query string manually — axios encodes '/' as '%2F' in param values,
-  // but Plex requires literal slashes in the 'path' parameter.
-  const qs = Object.entries(params)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${k === 'path' ? v : encodeURIComponent(v)}`)
-    .join('&');
-  const transcodeUrl = `${plexBaseUrl}/video/:/transcode/universal/start.m3u8?${qs}`;
-  console.log('[HLS] Starting session:', transcodeUrl.replace(
-    new RegExp(plexToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), 'REDACTED'
-  ));
-  const plexRes = await axios.get(transcodeUrl, {
-    headers: {
-      Accept: 'application/x-mpegURL',
-      'X-Plex-Client-Identifier': CLIENT_ID,
-      'X-Plex-Product': 'Playdarr',
-      'X-Plex-Platform': 'Chrome',
-      'X-Plex-Device-Name': 'Playdarr',
-      'X-Plex-Token': plexToken
-    }
+// ── Shared HLS start helper ────────────────────────────────
+async function startProviderHls({ isLive, plexBaseUrl, plexToken, sessionId, ratingKey, proxyPrefix, offsetMs = 0, playbackSessionId = null, bgSessionId = null }) {
+  if (isLive) {
+    const plexProvider = require('../providers/plex');
+    return plexProvider.startHls({
+      itemId: ratingKey, sessionId, offsetMs, proxyPrefix, rewriteM3u8,
+      plexBaseUrl, plexToken, playbackSessionId, bgSessionId,
+    });
+  }
+  return provider.startHls({
+    itemId: ratingKey, sessionId, offsetMs, proxyPrefix, rewriteM3u8,
+    plexBaseUrl, plexToken, playbackSessionId, bgSessionId,
   });
-  return rewriteM3u8(plexRes.data, '/video/:/transcode/universal/', proxyPrefix);
 }
 
 
@@ -325,17 +269,27 @@ router.get('/hls/:roomId/:ratingKey/master.m3u8', async (req, res) => {
   const sessionId         = `mn-${roomId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)}-${actualRatingKey.slice(0, 24)}`;
   const playbackSessionId = isLive ? crypto.randomUUID() : null;
   const bgSessionId       = isLive ? crypto.randomUUID() : null;
-  const fetchManifest     = () => callPlexStartM3u8({ plexBaseUrl, plexToken, sessionId, ratingKey: actualRatingKey, proxyPrefix, offsetMs, playbackSessionId, bgSessionId });
+  const fetchManifest     = () => startProviderHls({ isLive, plexBaseUrl, plexToken, sessionId, ratingKey: actualRatingKey, proxyPrefix, offsetMs, playbackSessionId, bgSessionId });
 
-  const promise = fetchManifest();
-  manifestPending.set(cacheKey, promise);
+  const promise = fetchManifest().then(r => r);
+  manifestPending.set(cacheKey, promise.then(r => r.manifest));
 
   try {
-    const manifest = await promise;
+    const started = await promise;
+    const manifest = started.manifest;
     manifestCache.set(cacheKey, { manifest, cachedAt: Date.now() });
-    rememberTranscodeSessions(roomId, manifest);
-    activeSessions.set(cacheKey, { sessionId, ratingKey: actualRatingKey, isLive, plexBaseUrl, plexToken, playbackSessionId, bgSessionId });
-    startKeepalive(cacheKey, sessionId, actualRatingKey, isLive, plexBaseUrl, plexToken, roomId);
+    rememberTranscodeSessions(roomId, manifest, started.extraTranscodeSessions);
+    const session = {
+      sessionId, ratingKey: actualRatingKey, isLive,
+      plexBaseUrl: started.plexBaseUrl || plexBaseUrl,
+      plexToken: started.plexToken || plexToken,
+      playbackSessionId, bgSessionId,
+      playSessionId: started.playSessionId || null,
+      deviceId: started.deviceId || null,
+      mediaSourceId: started.mediaSourceId || null,
+    };
+    activeSessions.set(cacheKey, session);
+    startKeepalive(cacheKey, session);
     manifestPending.delete(cacheKey);
     res.send(manifest);
   } catch (err) {
@@ -358,14 +312,23 @@ async function prewarmManifest(roomId, ratingKey, isLive = false) {
   const proxyPrefix = '/api/stream/proxy';
   const sessionId   = `mn-${roomId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)}-${ratingKey.slice(0, 24)}`;
 
-  const promise = callPlexStartM3u8({ plexBaseUrl, plexToken, sessionId, ratingKey, proxyPrefix });
-  manifestPending.set(cacheKey, promise);
+  const promise = startProviderHls({ isLive: false, plexBaseUrl, plexToken, sessionId, ratingKey, proxyPrefix });
+  manifestPending.set(cacheKey, promise.then(r => r.manifest));
   try {
-    const manifest = await promise;
+    const started = await promise;
+    const manifest = started.manifest;
     manifestCache.set(cacheKey, { manifest, cachedAt: Date.now() });
-    rememberTranscodeSessions(roomId, manifest);
-    activeSessions.set(cacheKey, { sessionId, ratingKey, isLive: false, plexBaseUrl, plexToken });
-    startKeepalive(cacheKey, sessionId, ratingKey, false, plexBaseUrl, plexToken);
+    rememberTranscodeSessions(roomId, manifest, started.extraTranscodeSessions);
+    const session = {
+      sessionId, ratingKey, isLive: false,
+      plexBaseUrl: started.plexBaseUrl || plexBaseUrl,
+      plexToken: started.plexToken || plexToken,
+      playSessionId: started.playSessionId || null,
+      deviceId: started.deviceId || null,
+      mediaSourceId: started.mediaSourceId || null,
+    };
+    activeSessions.set(cacheKey, session);
+    startKeepalive(cacheKey, session);
     manifestPending.delete(cacheKey);
   } catch (err) {
     manifestPending.delete(cacheKey);
@@ -385,14 +348,14 @@ const GUEST_PROXY_PATH = /^\/video\/:\/transcode\/universal\/session\/([^/]+)\//
  * allow-list. Testing the raw path let `…/universal/..%2F..%2F..%2F..%2Fmyplex/account` reach any
  * Plex endpoint with the server token.
  */
-function resolveProxyUrl(plexBaseUrl, rawPath) {
+function resolveProxyUrl(mediaBaseUrl, rawPath, allowedPathRe = ALLOWED_PROXY_PATH) {
   try {
     if (typeof rawPath !== 'string' || rawPath.includes('\\')) return null;
-    const base   = new URL(plexBaseUrl);
-    const target = new URL(plexBaseUrl.replace(/\/+$/, '') + '/' + rawPath);
+    const base   = new URL(mediaBaseUrl);
+    const target = new URL(mediaBaseUrl.replace(/\/+$/, '') + '/' + rawPath);
     if (target.origin !== base.origin) return null;
     if (/\\|%2e|%2f|%5c/i.test(target.pathname)) return null;   // leftover encoded dots/slashes: refuse outright
-    if (!ALLOWED_PROXY_PATH.test(target.pathname)) return null;
+    if (!allowedPathRe.test(target.pathname)) return null;
     target.search = '';   // query is rebuilt from filterProxyParams
     target.hash = '';
     return target;
@@ -403,14 +366,15 @@ function resolveProxyUrl(plexBaseUrl, rawPath) {
 
 // ── Guest scoping ──────────────────────────────────────────
 // A guest session is only good for the room its invite token points at, and only for what that
-// room is playing. Plex users are authenticated against this server and may browse it anyway.
-const roomTranscodeSessions = new Map(); // roomId → Set of Plex transcode session ids its manifests use
+// room is playing. Signed-in media-server users may browse the library anyway.
+const roomTranscodeSessions = new Map(); // roomId → Set of transcode session ids its manifests use
 
-function rememberTranscodeSessions(roomId, manifest) {
-  const re = /\/video\/:\/transcode\/universal\/session\/([^/]+)\//g;
+function rememberTranscodeSessions(roomId, manifest, extra = []) {
+  const cfg = provider.proxyConfig();
   let set = roomTranscodeSessions.get(roomId);
   if (!set) roomTranscodeSessions.set(roomId, set = new Set());
-  for (let m; (m = re.exec(manifest));) set.add(m[1]);
+  for (const id of cfg.extractTranscodeSessions(manifest)) set.add(id);
+  for (const id of (extra || [])) if (id) set.add(id);
 }
 
 function guestRoom(req) {
@@ -499,16 +463,15 @@ router.get('/live/:roomId/:segment', (req, res) => {
   res.sendFile(file, err => { if (err && !res.headersSent) res.status(404).end(); });
 });
 
-// ── General Plex proxy (HLS/DASH segments & sub-manifests) ──────
-async function handleProxy(req, res, plexBaseUrl, plexToken, proxyPrefix) {
-  const target = resolveProxyUrl(plexBaseUrl, req.params.splat.join('/'));
+// ── General media server proxy (HLS/DASH segments & sub-manifests) ──────
+async function handleProxy(req, res, cfg, proxyPrefix) {
+  const target = resolveProxyUrl(cfg.baseUrl, req.params.splat.join('/'), cfg.allowedPathRe);
   if (!target) return res.status(403).send('Forbidden');
   const plexPath = target.pathname;
 
   const room = guestRoom(req);
   if (room !== undefined) {
-    const sid = GUEST_PROXY_PATH.exec(plexPath)?.[1];
-    if (!room || !sid || !roomTranscodeSessions.get(room.id)?.has(sid)) {
+    if (!cfg.guestAllowed(plexPath, req.query, room, roomTranscodeSessions.get(room?.id))) {
       return res.status(403).send('Forbidden');
     }
   }
@@ -517,10 +480,16 @@ async function handleProxy(req, res, plexBaseUrl, plexToken, proxyPrefix) {
     plexPath.endsWith('.m3u8') || plexPath.includes('/index.m3u8');
 
   try {
+    const reqParams = { ...filterProxyParams(req.query) };
+    if (cfg.tokenParam && cfg.token) reqParams[cfg.tokenParam] = cfg.token;
+    const reqHeaders = {};
+    if (cfg.tokenHeader && cfg.token) reqHeaders[cfg.tokenHeader] = cfg.token;
+
     const response = await axios({
       method: 'GET',
       url: target.toString(),
-      params: { ...filterProxyParams(req.query), 'X-Plex-Token': plexToken },
+      params: reqParams,
+      headers: reqHeaders,
       responseType: 'stream',
       timeout: 5 * 60 * 1000,
       maxContentLength: Infinity,
@@ -569,13 +538,17 @@ async function handleProxy(req, res, plexBaseUrl, plexToken, proxyPrefix) {
   }
 }
 
-router.get('/proxy/*splat',      (req, res) => handleProxy(req, res, PLEX_URL,        PLEX_TOKEN,        '/api/stream/proxy'));
-router.get('/proxy-live/*splat', (req, res) => handleProxy(req, res, LIVETV_PLEX_URL, LIVETV_PLEX_TOKEN, '/api/stream/proxy-live'));
+router.get('/proxy/*splat',      (req, res) => handleProxy(req, res, provider.proxyConfig(), '/api/stream/proxy'));
+router.get('/proxy-live/*splat', (req, res) => handleProxy(req, res, {
+  ...require('../providers/plex').proxyConfig(),
+  baseUrl: LIVETV_PLEX_URL,
+  token: LIVETV_PLEX_TOKEN,
+}, '/api/stream/proxy-live'));
 
 // ── Per-viewer subtitles (WebVTT sidecars — never burned into the shared stream) ──
 router.get('/subtitles/:roomId/:ratingKey', async (req, res) => {
   const { roomId, ratingKey } = req.params;
-  if (!/^\d+$/.test(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
+  if (!provider.isValidId(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
   const gRoom = guestRoom(req);
   if (gRoom !== undefined) {
     if (!gRoom || gRoom.id !== roomId || String(gRoom.movieKey) !== ratingKey) {
@@ -586,19 +559,19 @@ router.get('/subtitles/:roomId/:ratingKey', async (req, res) => {
     const base = `/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(ratingKey)}`;
     const tracks = await subtitles.listTracks(ratingKey, base);
     res.setHeader('Cache-Control', 'private, max-age=60');
-    res.json({ tracks, canSearch: subtitles.allowedFor(req.session?.user), languages: subtitles.SEARCH_LANGUAGES });
+    res.json({ tracks, canSearch: subtitles.allowedFor(req.session?.user), languages: subtitles.SEARCH_LANGUAGES, providerName: provider.name });
   } catch (err) {
     console.warn(`[Subtitles] track list failed for ${ratingKey}:`, err.message);
-    res.json({ tracks: [], canSearch: subtitles.allowedFor(req.session?.user), languages: subtitles.SEARCH_LANGUAGES });
+    res.json({ tracks: [], canSearch: subtitles.allowedFor(req.session?.user), languages: subtitles.SEARCH_LANGUAGES, providerName: provider.name });
   }
 });
 
-// Plex on-demand subtitle search (OpenSubtitles via Plex Media Server)
+// On-demand subtitle search (Plex OpenSubtitles or Jellyfin/Emby RemoteSearch plugin)
 router.get('/subtitles/:roomId/:ratingKey/search', subSearchLimiter, async (req, res) => {
   const { roomId, ratingKey } = req.params;
-  if (!/^\d+$/.test(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
+  if (!provider.isValidId(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
   if (!subtitles.allowedFor(req.session?.user)) {
-    return res.status(403).json({ error: 'Plex subtitle search is not enabled for your account.' });
+    return res.status(403).json({ error: 'Subtitle search is not enabled for your account.' });
   }
   const gRoom = guestRoom(req);
   if (gRoom !== undefined) {
@@ -615,16 +588,16 @@ router.get('/subtitles/:roomId/:ratingKey/search', subSearchLimiter, async (req,
     });
     res.json({ results });
   } catch (err) {
-    console.warn(`[Subtitles] Plex search failed for ${ratingKey}:`, err.response?.status || err.message);
-    res.status(502).json({ error: 'Could not search Plex subtitles right now.' });
+    console.warn(`[Subtitles] search failed for ${ratingKey}:`, err.response?.status || err.message);
+    res.status(502).json({ error: `Could not search ${provider.name} subtitles right now.` });
   }
 });
 
 router.post('/subtitles/:roomId/:ratingKey/download', subDownloadLimiter, async (req, res) => {
   const { roomId, ratingKey } = req.params;
-  if (!/^\d+$/.test(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
+  if (!provider.isValidId(ratingKey)) return res.status(400).json({ error: 'Invalid ratingKey' });
   if (!subtitles.allowedFor(req.session?.user)) {
-    return res.status(403).json({ error: 'Plex subtitle search is not enabled for your account.' });
+    return res.status(403).json({ error: 'Subtitle search is not enabled for your account.' });
   }
   const gRoom = guestRoom(req);
   if (gRoom !== undefined) {
@@ -635,18 +608,18 @@ router.post('/subtitles/:roomId/:ratingKey/download', subDownloadLimiter, async 
   try {
     const base = `/api/stream/subtitles/${encodeURIComponent(roomId)}/${encodeURIComponent(ratingKey)}`;
     const out = await subtitles.downloadFromPlex(ratingKey, req.body?.id, base);
-    console.log(`[Subtitles] ${req.session?.user?.name || '?'} downloaded Plex subtitle for ${ratingKey}${out.track ? ` → stream ${out.track.id}` : ' (still processing)'}`);
+    console.log(`[Subtitles] ${req.session?.user?.name || '?'} downloaded ${provider.name} subtitle for ${ratingKey}${out.track ? ` → stream ${out.track.id}` : ' (still processing)'}`);
     res.json(out);
   } catch (err) {
-    console.warn(`[Subtitles] Plex download failed for ${ratingKey}:`, err.response?.status || err.message);
-    res.status(err.status || 502).json({ error: err.status ? err.message : 'Could not download subtitle from Plex.' });
+    console.warn(`[Subtitles] download failed for ${ratingKey}:`, err.response?.status || err.message);
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Could not download subtitle from ${provider.name}.` });
   }
 });
 
 router.get('/subtitles/:roomId/:ratingKey/:streamId', async (req, res) => {
   const { roomId, ratingKey } = req.params;
   const streamId = String(req.params.streamId || '').replace(/\.vtt$/, '');
-  if (!/^\d+$/.test(ratingKey) || !/^\d+$/.test(streamId)) return res.status(400).send('Invalid subtitle id');
+  if (!provider.isValidId(ratingKey) || !provider.isValidStreamId(streamId)) return res.status(400).send('Invalid subtitle id');
   const gRoom = guestRoom(req);
   if (gRoom !== undefined) {
     if (!gRoom || gRoom.id !== roomId || String(gRoom.movieKey) !== ratingKey) {
@@ -666,35 +639,36 @@ router.get('/subtitles/:roomId/:ratingKey/:streamId', async (req, res) => {
   }
 });
 
-// ── Thumbnail proxy ────────────────────────────────────────
+// ── Thumbnail & user avatar proxy ──────────────────────────
 router.get('/thumb/:ratingKey', async (req, res) => {
-  if (!/^\d+$/.test(req.params.ratingKey)) return res.status(400).send('Invalid ratingKey');
+  if (!provider.isValidId(req.params.ratingKey)) return res.status(400).send('Invalid ratingKey');
   try {
-    const detailRes = await axios.get(
-      `${PLEX_URL}/library/metadata/${req.params.ratingKey}`,
-      {
-        params: { 'X-Plex-Token': PLEX_TOKEN },
-        headers: { Accept: 'application/json' }
-      }
-    );
-    const thumb = detailRes.data.MediaContainer.Metadata[0]?.thumb;
-    if (!thumb) return res.status(404).send('No thumbnail');
-
-    const imgRes = await axios({
-      method: 'GET',
-      url: `${PLEX_URL}/photo/:/transcode`,
-      params: { url: thumb, width: 300, height: 450, 'X-Plex-Token': PLEX_TOKEN },
-      responseType: 'stream',
-      timeout: 10000
-    });
-
-    res.setHeader('Content-Type', imgRes.headers['content-type'] || 'image/jpeg');
+    const img = await provider.getThumbStream(req.params.ratingKey, { width: 300, height: 450 });
+    if (!img?.stream) return res.status(404).send('No thumbnail');
+    res.setHeader('Content-Type', img.contentType || 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    imgRes.data.on('error', () => { if (!res.headersSent) res.status(502).end(); else res.end(); });
-    req.on('close', () => imgRes.data.destroy());
-    imgRes.data.pipe(res);
+    img.stream.on('error', () => { if (!res.headersSent) res.status(502).end(); else res.end(); });
+    req.on('close', () => img.stream.destroy());
+    img.stream.pipe(res);
   } catch {
     res.status(404).send('Thumbnail not found');
+  }
+});
+
+router.get('/user-avatar/:userId', async (req, res) => {
+  if (!provider.isValidId(req.params.userId) || typeof provider.getUserAvatarStream !== 'function') {
+    return res.status(404).send('Not found');
+  }
+  try {
+    const img = await provider.getUserAvatarStream(req.params.userId);
+    if (!img?.stream) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', img.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    img.stream.on('error', () => { if (!res.headersSent) res.status(502).end(); else res.end(); });
+    req.on('close', () => img.stream.destroy());
+    img.stream.pipe(res);
+  } catch {
+    res.status(404).send('Not found');
   }
 });
 

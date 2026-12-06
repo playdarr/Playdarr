@@ -78,7 +78,7 @@ router.get('/', async (req, res) => {
 
 // GET /api/movies/:ratingKey
 router.get('/:ratingKey', async (req, res) => {
-  if (!/^\d+$/.test(req.params.ratingKey)) {
+  if (!plex.isValidId(req.params.ratingKey)) {
     return res.status(400).json({ error: 'Invalid ratingKey' });
   }
   try {

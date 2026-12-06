@@ -59,7 +59,7 @@ router.post('/', async (req, res) => {
   let movie = { movieKey: null, movieTitle: null, partId: null };
   if (movieKey) {
     try {
-      if (!/^\d+$/.test(String(movieKey))) throw new Error('bad ratingKey');
+      if (!plex.isValidId(movieKey)) throw new Error('bad ratingKey');
       const item = await plex.getMovieDetails(String(movieKey));
       const part = item?.Media?.[0]?.Part?.[0]?.id;
       if (item?.type !== 'movie' || part == null) throw new Error('not a playable movie');

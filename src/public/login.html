@@ -16,14 +16,32 @@
 
       <div id="error-msg" class="error-msg" style="display:none"></div>
 
-      <a href="/auth/plex" class="btn-plex">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-          <path d="M11.994 0C5.368 0 0 5.368 0 11.994S5.368 24 11.994 24 24 18.626 24 11.994 18.626 0 11.994 0zm.614 16.865H9.01L9 7.135h3.608l4.382 5.028-4.382 4.702z"/>
-        </svg>
-        Sign in with Plex
-      </a>
+      <div id="plex-login-wrap">
+        <a href="/auth/plex" class="btn-plex">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+            <path d="M11.994 0C5.368 0 0 5.368 0 11.994S5.368 24 11.994 24 24 18.626 24 11.994 18.626 0 11.994 0zm.614 16.865H9.01L9 7.135h3.608l4.382 5.028-4.382 4.702z"/>
+          </svg>
+          Sign in with Plex
+        </a>
+      </div>
 
-      <p class="login-note">Have an invite link? Use it to join as a guest — no Plex account needed.</p>
+      <form id="cred-login-form" class="cred-login-form" style="display:none" autocomplete="on">
+        <input id="login-username" class="search-input" type="text" name="username" placeholder="Username" autocomplete="username" required>
+        <input id="login-password" class="search-input" type="password" name="password" placeholder="Password" autocomplete="current-password">
+        <button id="login-submit" class="btn-plex cred-login-submit" type="submit">Sign in</button>
+      </form>
+
+      <div id="qc-wrap" class="qc-wrap" style="display:none">
+        <div class="login-divider"><span>or</span></div>
+        <button id="qc-btn" class="btn-logout" type="button" style="width:100%">Use Quick Connect</button>
+        <div id="qc-panel" class="qc-panel" style="display:none">
+          <div class="qc-hint">Enter this code in your Jellyfin app under <strong>Quick Connect</strong>:</div>
+          <div id="qc-code" class="qc-code">------</div>
+          <div id="qc-status" class="qc-status">Waiting for approval…</div>
+        </div>
+      </div>
+
+      <p id="login-note" class="login-note">Have an invite link? Use it to join as a guest — no Plex account needed.</p>
     </div>
   </div>
 

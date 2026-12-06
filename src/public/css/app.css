@@ -2037,3 +2037,13 @@ video#video-player[data-sub-size="lg"]::cue { font-size: 1.5rem; }
 video#video-player[data-sub-bg="none"]::cue { background: transparent; }
 video#video-player[data-sub-bg="dim"]::cue { background: rgba(0, 0, 0, .62); }
 video#video-player[data-sub-bg="solid"]::cue { background: rgba(0, 0, 0, .92); }
+
+/* ── Credential login & Quick Connect (Jellyfin / Emby) ── */
+.cred-login-form { display: flex; flex-direction: column; gap: 0.65rem; text-align: left; }
+.cred-login-submit { width: 100%; justify-content: center; border: 0; cursor: pointer; font-size: 0.95rem; }
+.cred-login-submit:disabled { opacity: .6; cursor: wait; }
+.qc-wrap { margin-top: 0.75rem; }
+.qc-panel { margin-top: 0.75rem; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--pd-border-strong); background: var(--pd-bg-deep); display: flex; flex-direction: column; gap: 0.45rem; align-items: center; }
+.qc-hint { font-size: 0.8rem; color: var(--pd-text-muted-2); }
+.qc-code { font: 700 1.8rem/1 var(--pd-font-mono); letter-spacing: 0.22em; color: var(--pd-accent); padding: 0.25rem 0; }
+.qc-status { font: 500 11px var(--pd-font-mono); color: var(--pd-text-muted); }

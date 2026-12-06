@@ -3,9 +3,9 @@
 // who's hosting, how many are watching, a summary, and artwork (served by imageHandler through Plex's photo
 // transcoder, so the Plex token never reaches the crawler). Everything here is best-effort: a slow or failing Plex
 // lookup falls back to a text-only card rather than holding the crawler up.
-const axios = require('axios');
 const { getGuide } = require('./livetv-manager');
 const users = require('./users');
+const provider = require('./providers');
 
 // "Fri, Nov 7 · 8:00 PM EST" in the night's own time zone
 function formatInTimeZone(date, tz) {
@@ -14,25 +14,23 @@ function formatInTimeZone(date, tz) {
   return `${day} · ${time}`;
 }
 
-const PLEX_URL   = () => process.env.PLEX_URL;
-const PLEX_TOKEN = () => process.env.PLEX_TOKEN;
 const ACCENT     = '#f0a500';   // --pd-accent; Discord paints the card's edge with theme-color
 const CRAWLER_RE = /discordbot|slackbot|telegrambot|whatsapp|twitterbot|facebookexternalhit|linkedinbot|skypeuripreview|iframely|embedly|redditbot|mastodon|applebot|google-pagerenderer|vkshare/i;
 
 const isCrawler = ua => CRAWLER_RE.test(ua || '');
 
-// ── Plex metadata (cached; previews of the same title are common) ──
+// ── Media server metadata (cached; previews of the same title are common) ──
 const metaCache = new Map();   // ratingKey -> { at, data }
 const META_TTL_MS = 10 * 60 * 1000;
 async function plexMeta(ratingKey) {
-  if (!ratingKey || !/^\d+$/.test(String(ratingKey))) return null;
+  if (!ratingKey || !provider.isValidId(ratingKey)) return null;
   const hit = metaCache.get(ratingKey);
   if (hit && Date.now() - hit.at < META_TTL_MS) return hit.data;
   try {
-    const { data } = await axios.get(`${PLEX_URL()}/library/metadata/${ratingKey}`, {
-      params: { 'X-Plex-Token': PLEX_TOKEN() }, headers: { Accept: 'application/json' }, timeout: 3000,
-    });
-    const m = data?.MediaContainer?.Metadata?.[0] || null;
+    const m = await Promise.race([
+      provider.getPreviewMeta(String(ratingKey)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000)),
+    ]);
     if (metaCache.size > 500) metaCache.clear();
     metaCache.set(ratingKey, { at: Date.now(), data: m });
     return m;
@@ -52,9 +50,10 @@ function clock(sec) {
   return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m} min`;
 }
 
-/** The artwork a room's preview should use (Plex image path), or null. TV episodes use the show's backdrop. */
+/** True when the item has artwork available for link previews. */
 function artPath(meta) {
   if (!meta) return null;
+  if (meta.hasArt) return true;
   return meta.type === 'episode'
     ? (meta.grandparentArt || meta.art || meta.grandparentThumb || meta.thumb || null)
     : (meta.art || meta.thumb || null);
@@ -137,7 +136,7 @@ async function forRoom(room, imageUrl, { invite = true } = {}) {
     card.title = `🍿 ${room.name}`;
     card.lines.push(room.roomType === 'livetv' ? 'Waiting for the host to pick a channel' : 'Waiting for the host to pick something', who);
   }
-  card.cta = invite ? 'Tap to join — no Plex account needed.' : 'Tap to join.';
+  card.cta = invite ? `Tap to join — no ${provider.name} account needed.` : 'Tap to join.';
   return card;
 }
 
@@ -188,18 +187,16 @@ function page(card, url) {
     + '\n</head><body></body></html>';
 }
 
-/** Stream a 1200×630 crop of a Plex item's artwork. Resolves false if there is none (caller sends 404). */
+/** Stream a 1200×630 crop of an item's artwork. Resolves false if there is none (caller sends 404). */
 async function sendArt(res, ratingKey) {
-  const p = artPath(await plexMeta(ratingKey));
-  if (!p) return false;
+  if (!provider.isValidId(ratingKey)) return false;
   try {
-    const img = await axios({
-      method: 'GET', url: `${PLEX_URL()}/photo/:/transcode`, responseType: 'stream', timeout: 10000,
-      params: { url: p, width: 1200, height: 630, minSize: 1, upscale: 1, 'X-Plex-Token': PLEX_TOKEN() },
-    });
-    res.setHeader('Content-Type', img.headers['content-type'] || 'image/jpeg');
+    const art = await provider.getBackdropStream(String(ratingKey), { width: 1200, height: 630 });
+    if (!art?.stream) return false;
+    res.setHeader('Content-Type', art.contentType || 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=3600');
-    img.data.pipe(res);
+    art.stream.on('error', () => { if (!res.headersSent) res.status(404).end(); else res.end(); });
+    art.stream.pipe(res);
     return true;
   } catch {
     return false;

@@ -1159,6 +1159,7 @@ async function loadSubtitlesFor(ratingKey) {
     subTracks = Array.isArray(data.tracks) ? data.tracks : [];
     subCanSearch = !!data.canSearch;
     if (Array.isArray(data.languages)) subSearchLangs = data.languages;
+    if (data.providerName && ccSearchToggle) ccSearchToggle.textContent = `🔍 Search ${data.providerName} for subtitles…`;
     syncSubSearchUi();
     renderCcTracks();
     // Only auto-enable if THIS viewer opted into subtitles in their own browser

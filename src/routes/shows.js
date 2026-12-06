@@ -42,7 +42,7 @@ router.get('/', async (req, res) => {
 
 // GET /api/shows/episode/:ratingKey — must be before /:ratingKey routes
 router.get('/episode/:ratingKey', async (req, res) => {
-  if (!/^\d+$/.test(req.params.ratingKey)) {
+  if (!plex.isValidId(req.params.ratingKey)) {
     return res.status(400).json({ error: 'Invalid ratingKey' });
   }
   try {
@@ -66,7 +66,7 @@ router.get('/episode/:ratingKey', async (req, res) => {
 
 // GET /api/shows/:ratingKey/seasons
 router.get('/:ratingKey/seasons', async (req, res) => {
-  if (!/^\d+$/.test(req.params.ratingKey)) {
+  if (!plex.isValidId(req.params.ratingKey)) {
     return res.status(400).json({ error: 'Invalid ratingKey' });
   }
   try {
@@ -88,7 +88,7 @@ router.get('/:ratingKey/seasons', async (req, res) => {
 
 // GET /api/shows/:ratingKey/episodes
 router.get('/:ratingKey/episodes', async (req, res) => {
-  if (!/^\d+$/.test(req.params.ratingKey)) {
+  if (!plex.isValidId(req.params.ratingKey)) {
     return res.status(400).json({ error: 'Invalid ratingKey' });
   }
   try {

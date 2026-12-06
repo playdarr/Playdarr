@@ -38,6 +38,7 @@ const wordfilter = require('./wordfilter');
 const gifs = require('./gifs');
 const uploads = require('./uploads');
 const liveRelay = require('./live-relay');
+const provider = require('./providers');
 uploads.clearAll();   // chat images belong to rooms, which don't survive a restart
 
 const roomTypesFromEnv = () => ({
@@ -165,6 +166,7 @@ const deviceStatusLimiter = rateLimit({
   message: { error: 'Too many requests, please try again later' }
 });
 app.get('/auth/plex/device/status', deviceStatusLimiter, authRouter.deviceStatus);
+app.get('/auth/quickconnect/status', deviceStatusLimiter, authRouter.quickConnectStatus);
 app.use('/auth', authLimiter, authRouter);
 app.use('/api/movies', requirePlexAuth, moviesRouter);
 app.use('/api/shows', requirePlexAuth, showsRouter);
@@ -185,7 +187,15 @@ app.use('/api/stream', requireAuth, streamRouter);
 app.use('/api/schedule', requirePlexAuth, scheduleRouter);
 app.use('/api/admin', requireAdmin, adminRouter);
 
-app.get('/api/config', (req, res) => res.json({ enabledRoomTypes, gifs: gifs.enabled(), imageUploads: uploads.allowedFor(req.session?.user) }));
+app.get('/api/config', (req, res) => res.json({
+  provider: provider.type,
+  providerName: provider.name,
+  authMode: provider.authMode,
+  quickConnect: !!provider.supportsQuickConnect,
+  enabledRoomTypes,
+  gifs: gifs.enabled(),
+  imageUploads: uploads.allowedFor(req.session?.user),
+}));
 
 // Chat images: paste/upload and serve (routes/chat-images.js, uploads.js)
 app.use('/api/chat', requireAuth, require('./routes/chat-images'));

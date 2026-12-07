@@ -47,6 +47,35 @@
   const roomId = decodeURIComponent(slug);
   appEl.style.display = 'flex';
 
+  // ── iOS Safari virtual-keyboard viewport sync ────────────
+  // On iOS Safari, opening the keyboard scrolls the visual viewport without shrinking 100dvh,
+  // and closing it can leave window.scrollY > 0 with overflow:hidden blocking scroll-back.
+  // Keeping .comp-app locked to visualViewport height/offsetTop + snapping scrollY back to 0 fixes both.
+  function syncViewport() {
+    const vv = window.visualViewport;
+    if (vv) {
+      appEl.style.height = `${Math.round(vv.height)}px`;
+      appEl.style.top = `${Math.round(vv.offsetTop)}px`;
+    }
+    if (window.scrollY !== 0 || document.documentElement.scrollTop !== 0) {
+      window.scrollTo(0, 0);
+    }
+    if (activeTab === 'chat' && chatLog) {
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewport);
+    window.visualViewport.addEventListener('scroll', syncViewport);
+    syncViewport();
+  }
+  window.addEventListener('orientationchange', () => setTimeout(syncViewport, 200));
+  document.addEventListener('focusout', e => {
+    if (!e.target?.matches?.('input, textarea')) return;
+    setTimeout(() => { window.scrollTo(0, 0); syncViewport(); }, 80);
+    setTimeout(() => { window.scrollTo(0, 0); syncViewport(); }, 300);
+  });
+
   // ── State ────────────────────────────────────────────────
   let me = null;
   let customEmojis = [];
@@ -60,6 +89,7 @@
   let lastTypingEmit = 0;
   let drawerMode = null; // 'emoji' | 'gif' | null
   let gifTimer = null;
+  let gifSeq = 0;
   let activeVote = null;
   let voteResult = null;
   let toastTimer = null;
@@ -278,19 +308,24 @@
 
   async function searchGifs(q = '') {
     if (!drawerBody) return;
+    const seq = ++gifSeq;
     drawerBody.className = 'comp-drawer-body comp-gif-grid';
     drawerBody.innerHTML = '<div class="comp-drawer-msg">Loading GIFs…</div>';
     try {
-      const res = await fetch(`/api/gifs?q=${encodeURIComponent(q)}`);
-      const data = await res.json();
+      const res = await fetch(`/api/gifs?q=${encodeURIComponent(q)}&offset=0`, { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (seq !== gifSeq) return;
+      if (!res.ok) throw new Error(data.error || 'Could not load GIFs right now.');
       const list = Array.isArray(data.results) ? data.results : (Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : []));
       if (!list.length) { drawerBody.innerHTML = '<div class="comp-drawer-msg">No GIFs found.</div>'; return; }
       drawerBody.innerHTML = list.map(g => `
         <button type="button" class="comp-gif-pick" data-gif-id="${esc(g.id)}">
-          <img src="${esc(g.preview || g.url)}" alt="${esc(g.title || 'GIF')}" loading="lazy">
+          <img src="${esc(g.preview || g.url)}" alt="${esc(g.title || 'GIF')}" loading="lazy" referrerpolicy="no-referrer">
         </button>`).join('');
-    } catch {
-      drawerBody.innerHTML = '<div class="comp-drawer-msg">Could not load GIFs right now.</div>';
+    } catch (err) {
+      if (seq === gifSeq) {
+        drawerBody.innerHTML = `<div class="comp-drawer-msg">${esc(err?.message || 'Could not load GIFs right now.')}</div>`;
+      }
     }
   }
 
@@ -309,8 +344,7 @@
     $('comp-drawer-title').textContent = 'GIFs';
     gifRow.style.display = 'flex';
     drawerEl.style.display = 'flex';
-    searchGifs($('comp-gif-input')?.value || '');
-    $('comp-gif-input')?.focus();
+    searchGifs($('comp-gif-input')?.value.trim() || '');
   });
 
   $('comp-drawer-close')?.addEventListener('click', closeDrawer);

@@ -2082,12 +2082,16 @@ video#video-player[data-sub-bg="solid"]::cue { background: rgba(0, 0, 0, .92); }
 .companion-qr-actions { display: flex; justify-content: center; gap: 0.6rem; }
 
 /* ── Phone Companion mobile web app (/companion/:roomId) ── */
+html:has(body.companion-page) {
+  height: 100%; overflow: hidden; overscroll-behavior: none;
+}
 body.companion-page {
-  margin: 0; height: 100dvh; overflow: hidden; background: var(--pd-bg, #0b0d10); color: var(--pd-text, #f3f5f8);
+  margin: 0; position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none;
+  background: var(--pd-bg, #0b0d10); color: var(--pd-text, #f3f5f8);
   font-family: var(--pd-font-ui, system-ui, -apple-system, sans-serif);
 }
 .comp-error-screen {
-  height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
+  height: 100%; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
 }
 .comp-error-card {
   max-width: 340px; width: 100%; text-align: center; padding: 1.6rem 1.25rem;
@@ -2098,7 +2102,8 @@ body.companion-page {
 .comp-error-card p { margin: 0; font-size: 0.88rem; color: var(--pd-text-muted-2); line-height: 1.45; }
 
 .comp-app {
-  display: flex; flex-direction: column; height: 100dvh; max-width: 680px; margin: 0 auto;
+  position: fixed; top: 0; left: 0; right: 0; height: 100dvh; max-width: 680px; margin: 0 auto;
+  display: flex; flex-direction: column;
   padding-top: env(safe-area-inset-top);
 }
 .comp-header {
@@ -2189,7 +2194,7 @@ body.companion-page {
 }
 .comp-input {
   flex: 1 1 0; min-width: 0; height: 38px; padding: 0 0.75rem; border-radius: 999px;
-  border: 1px solid var(--pd-border-strong); background: var(--pd-bg-deep); color: var(--pd-text); font-size: 0.92rem;
+  border: 1px solid var(--pd-border-strong); background: var(--pd-bg-deep); color: var(--pd-text); font-size: 16px;
 }
 .comp-input:focus { outline: none; border-color: var(--pd-accent); }
 .comp-send-btn {

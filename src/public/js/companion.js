@@ -75,7 +75,10 @@
   }
 
   function setEmojis(list) {
-    customEmojis = Array.isArray(list) ? list : [];
+    if (Array.isArray(list?.defaults) && list.defaults.length) {
+      BUILTIN_REACTIONS.splice(0, BUILTIN_REACTIONS.length, ...list.defaults);
+    }
+    customEmojis = Array.isArray(list?.custom) ? list.custom : (Array.isArray(list) ? list : []);
     emojiByName = new Map(customEmojis.map(e => [e.name, e]));
     renderReactionGrid();
     if (drawerMode === 'emoji') renderEmojiDrawer();
@@ -224,7 +227,7 @@
 
     const items = [
       ...BUILTIN_REACTIONS.map(em => ({ token: em, label: em, html: esc(em) })),
-      ...customEmojis.filter(e => e.isReaction).map(e => ({
+      ...customEmojis.filter(e => e.reaction ?? e.isReaction).map(e => ({
         token: `:${e.name}:`,
         label: `:${e.name}:`,
         html: e.kind === 'unicode' ? esc(e.char) : `<img class="comp-react-img" src="${esc(e.url)}" alt=":${esc(e.name)}:">`,
@@ -280,7 +283,7 @@
     try {
       const res = await fetch(`/api/gifs?q=${encodeURIComponent(q)}`);
       const data = await res.json();
-      const list = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : []);
+      const list = Array.isArray(data.results) ? data.results : (Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : []));
       if (!list.length) { drawerBody.innerHTML = '<div class="comp-drawer-msg">No GIFs found.</div>'; return; }
       drawerBody.innerHTML = list.map(g => `
         <button type="button" class="comp-gif-pick" data-gif-id="${esc(g.id)}">

@@ -2,10 +2,12 @@ const express = require('express');
 const router = express.Router();
 const axios = require('axios');
 const crypto = require('crypto');
+const fs = require('fs');
 const rateLimit = require('express-rate-limit');
 const liveTvManager = require('../livetv-manager');
 const subtitles = require('../subtitles');
 const provider = require('../providers');
+const metrics = require('../metrics');
 
 const subSearchLimiter = rateLimit({
   windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
@@ -91,6 +93,7 @@ function clearRoomManifest(roomId) {
   for (const key of manifestPending.keys()) {
     if (key.startsWith(roomId + '-')) manifestPending.delete(key);
   }
+  for (const sid of transcodeKeys) transcodeSessionToRoom.delete(sid);
   roomTranscodeSessions.delete(roomId);
 }
 
@@ -368,13 +371,28 @@ function resolveProxyUrl(mediaBaseUrl, rawPath, allowedPathRe = ALLOWED_PROXY_PA
 // A guest session is only good for the room its invite token points at, and only for what that
 // room is playing. Signed-in media-server users may browse the library anyway.
 const roomTranscodeSessions = new Map(); // roomId → Set of transcode session ids its manifests use
+const transcodeSessionToRoom = new Map(); // sessionId → roomId (for per-room bandwidth attribution)
 
 function rememberTranscodeSessions(roomId, manifest, extra = []) {
   const cfg = provider.proxyConfig();
   let set = roomTranscodeSessions.get(roomId);
   if (!set) roomTranscodeSessions.set(roomId, set = new Set());
-  for (const id of cfg.extractTranscodeSessions(manifest)) set.add(id);
-  for (const id of (extra || [])) if (id) set.add(id);
+  for (const id of cfg.extractTranscodeSessions(manifest)) { set.add(id); transcodeSessionToRoom.set(id, roomId); }
+  for (const id of (extra || [])) if (id) { set.add(id); transcodeSessionToRoom.set(id, roomId); }
+}
+
+function resolveProxyRoomId(targetPath, query, gRoom) {
+  if (gRoom?.id) return gRoom.id;
+  if (query?.PlaySessionId) {
+    const rid = transcodeSessionToRoom.get(String(query.PlaySessionId));
+    if (rid) return rid;
+  }
+  const pm = /^\/video\/:\/transcode\/universal\/session\/([^/]+)\//.exec(targetPath);
+  if (pm) {
+    const rid = transcodeSessionToRoom.get(pm[1]);
+    if (rid) return rid;
+  }
+  return null;
 }
 
 function guestRoom(req) {
@@ -460,7 +478,11 @@ router.get('/live/:roomId/:segment', (req, res) => {
   }
   res.setHeader('Content-Type', 'video/MP2T');
   res.setHeader('Cache-Control', 'no-cache');
-  res.sendFile(file, err => { if (err && !res.headersSent) res.status(404).end(); });
+  const segSize = (() => { try { return fs.statSync(file).size; } catch { return 0; } })();
+  res.sendFile(file, err => {
+    if (err) { if (!res.headersSent) res.status(404).end(); }
+    else if (segSize > 0) metrics.recordStreamOut(segSize, roomId);
+  });
 });
 
 // ── General media server proxy (HLS/DASH segments & sub-manifests) ──────
@@ -503,12 +525,14 @@ async function handleProxy(req, res, cfg, proxyPrefix) {
     res.setHeader('Content-Type', ct || 'application/octet-stream');
     res.setHeader('Cache-Control', 'no-cache');
 
+    const proxyRoomId = resolveProxyRoomId(plexPath, req.query, room);
+
     if (isM3u8) {
       // Buffer, rewrite internal URLs, send
       const baseDir = plexPath.substring(0, plexPath.lastIndexOf('/') + 1);
       const chunks = [];
       req.on('close', () => { if (!res.writableEnded) response.data.destroy(); });
-      response.data.on('data', c => chunks.push(c));
+      response.data.on('data', c => { chunks.push(c); metrics.recordStreamIn(c.length, proxyRoomId); });
       response.data.on('error', err => {
         console.error(`[Proxy] stream error for ${plexPath.substring(0, 80)}:`, err.message);
         if (!res.headersSent) res.status(502).send('Proxy error');
@@ -517,10 +541,16 @@ async function handleProxy(req, res, cfg, proxyPrefix) {
       response.data.on('end', () => {
         if (res.writableEnded) return;
         const text = Buffer.concat(chunks).toString('utf8');
-        res.send(rewriteM3u8(text, baseDir, proxyPrefix));
+        const out = rewriteM3u8(text, baseDir, proxyPrefix);
+        metrics.recordStreamOut(Buffer.byteLength(out, 'utf8'), proxyRoomId);
+        res.send(out);
       });
     } else {
       // Stream directly (TS segments, etc.)
+      response.data.on('data', c => {
+        metrics.recordStreamIn(c.length, proxyRoomId);
+        metrics.recordStreamOut(c.length, proxyRoomId);
+      });
       response.data.on('error', err => {
         console.error(`[Proxy] segment stream error for ${plexPath.substring(0, 80)}:`, err.message);
         if (!res.headersSent) res.status(502).send('Proxy error');

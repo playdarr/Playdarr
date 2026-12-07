@@ -11,6 +11,7 @@
   <header class="header">
     <div class="header-logo">Play<span class="dk">darr</span> <span class="admin-badge">admin</span></div>
     <div class="header-right">
+      <a href="/admin/performance" class="btn-logout" style="text-decoration:none">Performance</a>
       <a href="/admin/settings" class="btn-logout" style="text-decoration:none">Settings</a>
       <a href="/" class="btn-logout" style="text-decoration:none">← Lobby</a>
     </div>
@@ -25,7 +26,10 @@
           <h2>Server health</h2>
           <p class="admin-hint">Live tuners, encoder mode, DVR storage, media transcodes, and viewer sync drift. Refreshes every 5 seconds.</p>
         </div>
-        <button id="health-refresh-btn" class="btn-copy" type="button">Refresh</button>
+        <div class="perf-toolbar-actions">
+          <a href="/admin/performance" class="btn-logout" style="text-decoration:none">Performance →</a>
+          <button id="health-refresh-btn" class="btn-copy" type="button">Refresh</button>
+        </div>
       </div>
       <div id="health-cards" class="health-grid"><div class="loading">Loading health…</div></div>
       <div id="health-rooms" class="admin-list" style="margin-top:0.75rem"></div>

@@ -2297,3 +2297,75 @@ body.companion-page {
   padding: 0.5rem 0.9rem; border-radius: 999px; background: rgba(15, 18, 22, .95);
   border: 1px solid var(--pd-accent); color: var(--pd-text); font-size: 0.82rem; z-index: 99;
 }
+
+/* ── Admin: Performance dashboard (/admin/performance) ── */
+.perf-toolbar-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.perf-live-pill {
+  display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.65rem; border-radius: 999px;
+  background: rgba(47, 191, 113, .12); border: 1px solid rgba(47, 191, 113, .38); color: var(--pd-ok);
+  font: 600 11px/1 var(--pd-font-mono);
+}
+.perf-live-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--pd-ok);
+  box-shadow: 0 0 8px rgba(47, 191, 113, .8); animation: perfPulse 1.8s ease-in-out infinite;
+}
+.perf-live-pill.is-paused {
+  background: rgba(240, 165, 0, .12); border-color: rgba(240, 165, 0, .38); color: var(--pd-warn);
+}
+.perf-live-pill.is-paused .perf-live-dot { background: var(--pd-warn); box-shadow: none; animation: none; }
+@keyframes perfPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+.perf-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+.perf-kpi-card { gap: 0.4rem; }
+.perf-dim { font-weight: 500; font-size: 12px; color: var(--pd-text-muted); }
+
+.perf-bar { height: 5px; width: 100%; border-radius: 999px; background: var(--pd-bg-deep); border: 1px solid var(--pd-border); overflow: hidden; }
+.perf-bar-lg { height: 8px; }
+.perf-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--pd-accent); transition: width 0.4s ease; }
+.perf-bar > span.ok { background: var(--pd-ok); }
+.perf-bar > span.warn { background: var(--pd-warn); }
+.perf-bar > span.bad { background: var(--pd-err); }
+
+.perf-charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }
+@media (max-width: 860px) { .perf-charts-grid { grid-template-columns: 1fr; } }
+
+.perf-chart-card {
+  background: var(--pd-bg-elevated); border: 1px solid var(--pd-border-strong); border-radius: 8px;
+  padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.55rem; min-width: 0;
+}
+.perf-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
+.perf-chart-title { font: 600 11px/1 var(--pd-font-mono); letter-spacing: .09em; text-transform: uppercase; color: var(--pd-text-muted); }
+.perf-chart-val { font: 700 13px/1 var(--pd-font-mono); color: var(--pd-text); }
+
+.perf-chart-svg { width: 100%; height: 132px; display: flex; align-items: stretch; }
+.perf-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.perf-grid-line { stroke: rgba(255, 255, 255, .07); stroke-width: 1; }
+.perf-axis-lbl { fill: var(--pd-text-muted); font: 500 9px var(--pd-font-mono); }
+
+.perf-chart-legend {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem;
+  font: 500 11px/1.2 var(--pd-font-mono); color: var(--pd-text-muted-2);
+}
+.perf-chart-span { margin-left: auto; color: var(--pd-text-muted); }
+.perf-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 0.3rem; vertical-align: -1px; }
+.swatch-amber { background: #f0a500; }
+.swatch-cyan { background: #38bdf8; }
+.swatch-green { background: #2fbf71; }
+.swatch-purple { background: #a855f7; }
+
+.perf-storage-panel { width: 100%; display: flex; flex-direction: column; justify-content: center; gap: 0.55rem; }
+.perf-storage-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; font: 400 12px/1.3 var(--pd-font-mono); color: var(--pd-text-muted-2); }
+.perf-storage-row strong { color: var(--pd-text); font-weight: 600; text-align: right; }
+
+.perf-count-pill {
+  font: 600 11px/1 var(--pd-font-mono); padding: 0.3rem 0.6rem; border-radius: 999px;
+  background: var(--pd-bg-deep); border: 1px solid var(--pd-border-strong); color: var(--pd-text-muted-2);
+}
+.perf-chip {
+  display: inline-block; padding: 0.14rem 0.45rem; border-radius: 4px; margin-left: 0.25rem;
+  font: 600 10px/1.2 var(--pd-font-mono); text-transform: uppercase;
+  border: 1px solid var(--pd-border-strong); background: var(--pd-bg-deep); color: var(--pd-text-muted-2);
+}
+.perf-chip.ok { border-color: rgba(47, 191, 113, .45); color: var(--pd-ok); }
+.perf-chip.warn { border-color: rgba(240, 165, 0, .45); color: var(--pd-warn); }
+.perf-chip.bad { border-color: rgba(229, 72, 77, .45); color: var(--pd-err); }

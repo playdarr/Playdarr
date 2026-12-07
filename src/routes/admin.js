@@ -10,6 +10,7 @@ const settings = require('../settings');
 const emojis   = require('../emojis');
 const stream   = require('./stream');
 const provider = require('../providers');
+const metrics  = require('../metrics');
 const pkg      = require('../../package.json');
 const { onlineUserIds } = sync;
 const { sanitizeText } = require('../sanitize');
@@ -179,6 +180,33 @@ router.get('/health', (req, res) => {
     },
     stream: stream.getStats(),
     ...sync.getHealthSnapshot(),
+  });
+});
+
+// ── Performance dashboard metrics (/admin/performance) ──────
+let transcodeCache = { at: 0, list: [] };
+async function cachedTranscodes() {
+  if (Date.now() - transcodeCache.at < 3000) return transcodeCache.list;
+  const list = typeof provider.getTranscodeSessions === 'function'
+    ? await provider.getTranscodeSessions().catch(() => [])
+    : [];
+  transcodeCache = { at: Date.now(), list };
+  return list;
+}
+
+router.get('/metrics', async (req, res) => {
+  const transcodes = await cachedTranscodes();
+  res.json({
+    ...metrics.snapshot(),
+    server: {
+      provider: provider.type,
+      providerName: provider.name,
+      version: pkg.version,
+      node: process.version,
+    },
+    stream: stream.getStats(),
+    health: sync.getHealthSnapshot(),
+    transcodes,
   });
 });
 

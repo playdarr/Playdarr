@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Playdarr · Performance</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="browser-page">
+  <header class="header">
+    <div class="header-logo">Play<span class="dk">darr</span> <span class="admin-badge">admin</span></div>
+    <div class="header-right">
+      <a href="/admin" class="btn-logout" style="text-decoration:none">← Overview</a>
+      <a href="/admin/settings" class="btn-logout" style="text-decoration:none">Settings</a>
+      <a href="/" class="btn-logout" style="text-decoration:none">Lobby</a>
+    </div>
+  </header>
+
+  <main class="browser-main admin-page">
+    <div class="browser-toolbar">
+      <div>
+        <h2>Performance</h2>
+        <p class="admin-hint">Live CPU, memory, GPU, streaming bandwidth, disk storage, and media server transcodes (5-minute rolling window).</p>
+      </div>
+      <div class="perf-toolbar-actions">
+        <span id="perf-live-pill" class="perf-live-pill"><span class="perf-live-dot"></span> Live · 2s</span>
+        <button id="perf-pause-btn" class="btn-logout" type="button">Pause</button>
+        <button id="perf-refresh-btn" class="btn-copy" type="button">Refresh</button>
+      </div>
+    </div>
+
+    <!-- Top KPI gauges -->
+    <section class="admin-section">
+      <div id="perf-kpis" class="perf-kpi-grid"><div class="loading">Loading performance metrics…</div></div>
+    </section>
+
+    <!-- Rolling 5-minute SVG charts -->
+    <section class="admin-section">
+      <div class="perf-charts-grid">
+        <div class="perf-chart-card">
+          <div class="perf-chart-head">
+            <span class="perf-chart-title">CPU Utilization</span>
+            <span id="chart-cpu-val" class="perf-chart-val">—</span>
+          </div>
+          <div id="chart-cpu" class="perf-chart-svg"></div>
+          <div class="perf-chart-legend">
+            <span><i class="perf-swatch swatch-amber"></i> Host / Container</span>
+            <span><i class="perf-swatch swatch-cyan"></i> Playdarr Node</span>
+            <span class="perf-chart-span">Last 5 min</span>
+          </div>
+        </div>
+
+        <div class="perf-chart-card">
+          <div class="perf-chart-head">
+            <span class="perf-chart-title">Memory Utilization</span>
+            <span id="chart-mem-val" class="perf-chart-val">—</span>
+          </div>
+          <div id="chart-mem" class="perf-chart-svg"></div>
+          <div class="perf-chart-legend">
+            <span><i class="perf-swatch swatch-green"></i> Used %</span>
+            <span id="chart-mem-sub" class="perf-chart-span">—</span>
+          </div>
+        </div>
+
+        <div class="perf-chart-card">
+          <div class="perf-chart-head">
+            <span class="perf-chart-title">Streaming Bandwidth</span>
+            <span id="chart-net-val" class="perf-chart-val">—</span>
+          </div>
+          <div id="chart-net" class="perf-chart-svg"></div>
+          <div class="perf-chart-legend">
+            <span><i class="perf-swatch swatch-amber"></i> Outbound ↑ (Viewers)</span>
+            <span><i class="perf-swatch swatch-cyan"></i> Inbound ↓ (Media Server)</span>
+            <span id="chart-net-peak" class="perf-chart-span">—</span>
+          </div>
+        </div>
+
+        <div class="perf-chart-card" id="chart-gpu-card">
+          <div class="perf-chart-head">
+            <span id="chart-gpu-title" class="perf-chart-title">GPU &amp; Storage</span>
+            <span id="chart-gpu-val" class="perf-chart-val">—</span>
+          </div>
+          <div id="chart-gpu" class="perf-chart-svg"></div>
+          <div id="chart-gpu-legend" class="perf-chart-legend"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Media Server Transcodes -->
+    <section class="admin-section">
+      <div class="browser-toolbar">
+        <div>
+          <h2 id="perf-transcodes-heading">Media Server Sessions &amp; Transcodes</h2>
+          <p class="admin-hint">Live playback and transcode activity reported directly by your connected media server.</p>
+        </div>
+        <span id="perf-transcodes-count" class="perf-count-pill">0 active</span>
+      </div>
+      <div id="perf-transcodes" class="admin-list"><div class="loading">Loading sessions…</div></div>
+    </section>
+
+    <!-- Active Rooms (per-room bandwidth, sync drift, Live TV encoder) -->
+    <section class="admin-section">
+      <div class="browser-toolbar">
+        <div>
+          <h2>Active Rooms &amp; Per-Room Bandwidth</h2>
+          <p class="admin-hint">Per-room outbound bitrate, viewer sync drift, companions, and Live TV DVR usage.</p>
+        </div>
+        <span id="perf-rooms-count" class="perf-count-pill">0 rooms</span>
+      </div>
+      <div id="perf-rooms" class="admin-list"><div class="loading">Loading rooms…</div></div>
+    </section>
+
+    <!-- System & Storage Details -->
+    <section class="admin-section">
+      <div class="browser-toolbar">
+        <div><h2>Host &amp; Storage Details</h2></div>
+      </div>
+      <div id="perf-host-details" class="health-grid"></div>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/admin-performance.js"></script>
+</body>
+</html>

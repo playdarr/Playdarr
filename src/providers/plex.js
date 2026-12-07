@@ -338,6 +338,51 @@ async function downloadRemoteSubtitle(itemId, candidate) {
   });
 }
 
+// ── Live transcode / playback sessions (for /admin/performance) ──────────────
+async function getTranscodeSessions() {
+  if (!PLEX_URL() || !PLEX_TOKEN()) return [];
+  try {
+    const { data } = await axios.get(`${PLEX_URL()}/status/sessions`, {
+      params: { 'X-Plex-Token': PLEX_TOKEN() },
+      headers: { Accept: 'application/json' },
+      timeout: 5000,
+    });
+    const list = data?.MediaContainer?.Metadata || [];
+    return list.map(m => {
+      const ts = m.TranscodeSession || null;
+      const media = m.Media?.[0] || {};
+      const player = m.Player || {};
+      const session = m.Session || {};
+      const title = m.type === 'episode' && m.grandparentTitle
+        ? `${m.grandparentTitle} · ${m.title || ''}`
+        : (m.title || 'Unknown');
+      const bitrateKbps = Number(session.bandwidth || media.bitrate || 0) || null;
+      const resLabel = ts?.height ? `${ts.height}p` : (media.videoResolution ? `${media.videoResolution}p` : null);
+      return {
+        id: String(ts?.key || m.sessionKey || m.ratingKey || ''),
+        title,
+        user: m.User?.title || 'Unknown',
+        player: player.product || player.title || 'Player',
+        state: player.state || 'playing',
+        videoDecision: ts?.videoDecision || 'directplay',
+        audioDecision: ts?.audioDecision || 'directplay',
+        videoCodec: ts?.videoCodec || media.videoCodec || null,
+        audioCodec: ts?.audioCodec || media.audioCodec || null,
+        resolution: resLabel,
+        bitrateKbps,
+        hwDecode: !!(ts?.transcodeHwDecoding),
+        hwEncode: !!(ts?.transcodeHwEncoding),
+        speed: ts?.speed != null ? Math.round(Number(ts.speed) * 10) / 10 : null,
+        progressPct: ts?.progress != null ? Math.round(Number(ts.progress)) : null,
+        throttled: !!ts?.throttled,
+        isPlaydarr: /playdarr/i.test(String(player.product || '') + ' ' + String(player.title || '')),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   type: 'plex',
   name: 'Plex',
@@ -363,4 +408,5 @@ module.exports = {
   fetchSubtitleVtt,
   searchRemoteSubtitles,
   downloadRemoteSubtitle,
+  getTranscodeSessions,
 };

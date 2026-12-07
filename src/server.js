@@ -390,6 +390,7 @@ app.post('/api/me/display-name', requirePlexAuth, (req, res) => {
 app.get('/index.html', (req, res) => res.redirect('/'));
 app.get('/admin.html', (req, res) => res.redirect('/admin'));
 app.get('/admin-settings.html', (req, res) => res.redirect('/admin/settings'));
+app.get('/admin-performance.html', (req, res) => res.redirect('/admin/performance'));
 app.get('/companion.html', (req, res) => res.redirect('/companion/expired'));
 
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -416,6 +417,11 @@ app.get('/admin', requireAdmin, (req, res) => {
 app.get('/admin/settings', requireAdmin, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'public', 'admin-settings.html'));
+});
+
+app.get('/admin/performance', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'public', 'admin-performance.html'));
 });
 
 app.get('/watch/:roomId', (req, res, next) => {

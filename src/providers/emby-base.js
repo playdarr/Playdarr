@@ -516,6 +516,55 @@ function createEmbyBase({
     await apiPost(`/Items/${encodeURIComponent(itemId)}/RemoteSearch/Subtitles/${encodeURIComponent(candidate.key)}`);
   }
 
+  // ── Live transcode / playback sessions (for /admin/performance) ────────────
+  async function getTranscodeSessions() {
+    if (!baseUrl() || !apiKey()) return [];
+    try {
+      const { data } = await apiGet('/Sessions', {}, { timeout: 5000 });
+      const list = Array.isArray(data) ? data : [];
+      return list
+        .filter(s => s?.NowPlayingItem || s?.TranscodingInfo)
+        .map(s => {
+          const item = s.NowPlayingItem || {};
+          const ti = s.TranscodingInfo || null;
+          const ps = s.PlayState || {};
+          const title = item.Type === 'Episode' && item.SeriesName
+            ? `${item.SeriesName} · ${item.Name || ''}`
+            : (item.Name || 'Unknown');
+          const bitrateKbps = ti?.Bitrate ? Math.round(Number(ti.Bitrate) / 1000) : null;
+          const resLabel = ti?.Height ? `${ti.Height}p` : (item.Height ? `${item.Height}p` : null);
+          const videoDecision = ti
+            ? (ti.IsVideoDirect ? 'copy' : 'transcode')
+            : (String(ps.PlayMethod || '').toLowerCase() === 'directstream' ? 'copy' : 'directplay');
+          const audioDecision = ti
+            ? (ti.IsAudioDirect ? 'copy' : 'transcode')
+            : 'directplay';
+          const hw = !!(ti?.HardwareAccelerationType && ti.HardwareAccelerationType !== 'none');
+          return {
+            id: String(s.Id || item.Id || ''),
+            title,
+            user: s.UserName || 'Unknown',
+            player: s.Client || s.DeviceName || 'Client',
+            state: ps.IsPaused ? 'paused' : 'playing',
+            videoDecision,
+            audioDecision,
+            videoCodec: ti?.VideoCodec || null,
+            audioCodec: ti?.AudioCodec || null,
+            resolution: resLabel,
+            bitrateKbps,
+            hwDecode: hw,
+            hwEncode: hw,
+            speed: null,
+            progressPct: ti?.CompletionPercentage != null ? Math.round(Number(ti.CompletionPercentage)) : null,
+            throttled: false,
+            isPlaydarr: /playdarr/i.test(String(s.Client || '') + ' ' + String(s.DeviceName || '')),
+          };
+        });
+    } catch {
+      return [];
+    }
+  }
+
   return {
     type,
     name,
@@ -551,6 +600,7 @@ function createEmbyBase({
     fetchSubtitleVtt,
     searchRemoteSubtitles,
     downloadRemoteSubtitle,
+    getTranscodeSessions,
   };
 }
 

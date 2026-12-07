@@ -14,6 +14,7 @@ const voting = require('./voting');
 const alwaysOn = require('./always-on');
 const settings = require('./settings');
 const companion = require('./companion');
+const metrics = require('./metrics');
 
 const rooms        = new Map(); // roomId -> Room
 const inviteTokens = new Map(); // inviteToken -> roomId
@@ -767,6 +768,12 @@ async function doRetune(room, io) {
 function setupSync(io, enabledRoomTypes) {
   _io = io;
   if (enabledRoomTypes) _enabledRoomTypes = enabledRoomTypes;
+  metrics.start();
+  metrics.onSample(point => {
+    if (io.sockets.adapter.rooms.get('admin-perf')?.size) {
+      io.to('admin-perf').emit('admin-perf-sample', point);
+    }
+  });
 
   // Periodic sync heartbeat — keeps clients corrected during normal playback
   // without waiting for a play/pause/seek event to trigger a state broadcast.
@@ -827,6 +834,8 @@ function setupSync(io, enabledRoomTypes) {
     const isCompanion = !!user.isCompanion;
     const isAdmin = !!user.isAdmin && !user.isGuest && !isCompanion;
     if (isAdmin) socket.join('admins');
+    socket.on('admin-perf-subscribe', () => { if (isAdmin) socket.join('admin-perf'); });
+    socket.on('admin-perf-unsubscribe', () => { if (isAdmin) socket.leave('admin-perf'); });
     // Host controls: the room's host, and the server owner in any room they're in (alongside the host, who keeps the
     // seat). The host's *player* role (Live TV clock, episode advance, retune) stays with room.hostSocketId.
     const hosts = room => !!room && (socket.id === room.hostSocketId || (isAdmin && room.viewers.has(socket.id)));
@@ -1932,6 +1941,7 @@ function getHealthSnapshot() {
   const now = Date.now();
   const relayStats = liveRelayStats();
   let totalViewers = 0;
+  let totalCompanions = 0;
   let totalBuffering = 0;
 
   const roomList = Array.from(rooms.values()).map(room => {
@@ -1950,6 +1960,7 @@ function getHealthSnapshot() {
       return { name: v.name, isHost: !!v.isHost, isGuest: !!v.isGuest, drift, buffering };
     });
     totalViewers += viewers.length;
+    totalCompanions += room.companions.size;
     totalBuffering += bufferingCount;
 
     const liveStat = relayStats.byRoom[room.id] || null;
@@ -1961,8 +1972,10 @@ function getHealthSnapshot() {
       playing: !!room.playing,
       title: room.movieTitle || (room.liveTvChannels.length ? room.liveTvChannels.map(c => c.title || c.channel).join(' + ') : null),
       viewerCount: viewers.length,
+      companionCount: room.companions.size,
       bufferingCount,
       maxDriftSec: Math.round(maxDriftSec * 10) / 10,
+      bandwidth: metrics.getRoomBandwidth(room.id),
       viewers,
       liveTv: room.roomType === 'livetv' ? {
         slots: liveTvSlots(room),
@@ -1982,6 +1995,7 @@ function getHealthSnapshot() {
     totals: {
       rooms: roomList.length,
       viewers: totalViewers,
+      companions: totalCompanions,
       buffering: totalBuffering,
       sockets: _io ? _io.sockets.sockets.size : 0,
     },

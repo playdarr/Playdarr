@@ -2,7 +2,7 @@
 
 Open it from the **Admin** button in the lobby header, or go straight to `/admin`. Anyone who isn't the server owner is redirected to the lobby (and API calls get `403 Server owner only`).
 
-The page has seven sections, and there's a separate [Settings page](Settings-Page). Everything refreshes live or on a timer, so you can leave it open.
+The page has seven sections, plus dedicated [Performance](#performance-dashboard) (`/admin/performance`) and [Settings](Settings-Page) (`/admin/settings`) pages. Everything refreshes live or on a timer, so you can leave it open.
 
 ## Server health
 
@@ -72,6 +72,18 @@ Every upcoming watch night:
 - *Copy link* (the standing invite link), *Skip next* (recurring only), *Cancel* / *Cancel series*.
 
 See [Scheduling and Recurring Nights](Scheduling-and-Recurring-Nights).
+
+## Performance dashboard
+
+**Admin → Performance** (`/admin/performance`) is a dedicated live telemetry dashboard for server admins, updating every 2 seconds over Socket.io (only while the page is open) with a 5-minute rolling history:
+
+- **CPU** — host or Docker container cgroup CPU % alongside Playdarr's Node.js process CPU % (so you can immediately separate Node overhead from child `ffmpeg` Live TV encoding);
+- **Memory** — cgroup-aware container/host RAM usage, Node RSS, and V8 heap;
+- **Streaming bandwidth** — live outbound (to viewers) and inbound (from your media server) Mbps measured across Playdarr's HLS proxy and Live TV DVR segments, plus Linux container NIC totals when available;
+- **GPU (when available)** — automatically detects NVIDIA GPUs (`nvidia-smi` utilization, video encoder %, VRAM, temperature), Linux AMD GPUs (sysfs), or Intel/AMD `/dev/dri` VAAPI render nodes; falls back cleanly to a Storage & GPU summary card on CPU-only hosts;
+- **Media server live sessions & transcodes** — queries Plex (`/status/sessions`) or Jellyfin/Emby (`/Sessions`) to show active streams, Direct Play vs. Transcode decisions, video/audio codecs, HW decode/encode vs. SW CPU badges, bitrate, transcode speed, and throttling;
+- **Active rooms & per-room bandwidth** — per-room outbound Mbps, total bytes sent, viewer sync drift / buffering chips, connected phone companions, and Live TV DVR storage;
+- **Pause / Resume** — freeze the live 2-second charts at any time to inspect a spike.
 
 ## Settings page
 

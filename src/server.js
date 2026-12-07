@@ -82,6 +82,9 @@ app.use(helmet({
       frameSrc: ["'self'", 'https://www.youtube.com'],
       frameAncestors: ["'self'"],   // only our own pages may frame us (the YouTube PiP window frames /yt-pip.html)
       imgSrc: ["'self'", 'data:', 'https:'],
+      // Only send upgrade-insecure-requests when actually behind HTTPS; otherwise browsers on plain HTTP LAN IPs
+      // upgrade /css/app.css and /js/*.js to https:// and fail to load them.
+      upgradeInsecureRequests: behindHttps ? [] : null,
     }
   },
   // helmet's default is no-referrer, but YouTube's embedded player refuses to play without one ("Error 153").

@@ -4,6 +4,8 @@
 
 Playdarr is a self-hosted watch-party app for **Plex, Jellyfin, and Emby**. It lets you and your friends stream movies and TV shows from your media server in sync, with per-viewer subtitles, real-time chat, reactions, and playback controls — all through a browser, no plugins required.
 
+🌐 **Website:** [playdarr.com](https://playdarr.com)
+
 📺 **On the couch?** [Playdarr for Android TV](https://github.com/tf-anguskong/Playdarr-AndroidTV) brings rooms to Google TV / Android TV.
 
 🤖 **Setting up with an AI assistant?** Point it at **[AIPROMPT_SETUP.md](AIPROMPT_SETUP.md)** and ask it to help you install Playdarr. It walks you through the setup step by step.

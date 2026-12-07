@@ -1,6 +1,6 @@
 # Playdarr Admin Guide
 
-Playdarr is a self-hosted watch-party app for **Plex, Jellyfin, and Emby**: synced movies, TV, YouTube, and Live TV *(Plex only)*, with per-viewer subtitles, chat (GIFs, images, custom emojis, replies and reactions), guest invite links, rich link previews, recurring watch nights and swipe-to-vote movie picking.
+Playdarr ([playdarr.com](https://playdarr.com)) is a self-hosted watch-party app for **Plex, Jellyfin, and Emby**: synced movies, TV, YouTube, and Live TV *(Plex only)*, with per-viewer subtitles, chat (GIFs, images, custom emojis, replies and reactions), guest invite links, rich link previews, recurring watch nights and swipe-to-vote movie picking.
 
 This wiki is for the **person who runs the server**. It covers setting Playdarr up, using the admin panel, keeping rooms friendly, wiring up Discord notifications, and looking after the data.
 

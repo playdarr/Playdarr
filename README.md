@@ -16,6 +16,24 @@ Playdarr is a self-hosted watch-party app built around **Plex, Jellyfin, and Emb
 
 A signed-in server user creates a room, shares an invite link, and guests join straight from their browser. Playback is kept in sync across all viewers automatically. Everyone gets chat, reactions, optional per-viewer subtitles, and a shared experience without guests needing a media server account.
 
+### What Playdarr **is**
+- **A self-hosted watch-together app** — brings synchronised playback, live chat, reactions, Movie Vote swiping, and scheduled watch nights to your existing **Plex, Jellyfin, or Emby** server (plus YouTube links and Plex Live TV).
+- **Zero-friction for guests** — share an invite link and friends join right in their browser with just a display name. No Plex/Jellyfin/Emby account, browser extension, or app install needed.
+- **Built for couch & second-screen watching** — works in desktop/mobile browsers, pairs with companion TV apps (Android TV / Apple TV), and includes a QR-paired **Phone Companion** for chatting, reacting, and voting from your phone without streaming video on it.
+- **Privacy-first & lightweight** — runs as a single Docker container on your own hardware. Server tokens/API keys never leave your server, rooms and chat live in memory, and no watch history is tracked.
+- **Made for friend groups & watch nights** — great for weekly movie nights (with recurring schedules, `.ics` calendar invites, and Discord reminders), TV marathons, and game-day Live TV split view.
+
+### What Playdarr **isn't**
+- **Not a standalone media server or file player** — it doesn't manage files on disk, scrape metadata, or replace Plex, Jellyfin, or Emby. You need one of those already running on your LAN.
+- **Not a replacement for solo watching** — if you're watching by yourself, use Plex/Jellyfin/Emby directly. Playdarr intentionally focuses on a shared, synced HLS stream and doesn't sync "Continue Watching" or watched status back to your media server.
+- **Not a commercial streaming-service sync tool** — it doesn't sync Netflix, Disney+, Hulu, Prime Video, etc. Outside of YouTube rooms, it only plays media from your own server.
+- **Not a voice or video call app** — there's no built-in microphone, webcam, or screen-sharing (most groups pair it with a Discord voice channel).
+- **Not a permanent chat server** — chat belongs to the room (last 100 messages in memory) and disappears when the room closes or the server restarts (though anyone can export the chat log as `.txt`).
+- **Not a Twitch-scale public streaming platform** — streams run off your own server's transcoding power and home upload bandwidth, designed for private groups of friends and family rather than hundreds of public viewers.
+- **Not a media-server management tool** — Playdarr's Admin Panel manages rooms, moderation, webhooks, custom emojis, and Playdarr settings; managing libraries, accounts, and storage still happens in Plex/Jellyfin/Emby.
+- **Not Live TV for Jellyfin or Emby** — Live TV rooms and split view rely on Plex's guide/DVR + HDHomeRun and are **Plex-only**.
+- **Not formally audited / enterprise software** — it's an AI-built hobby project meant for people you trust, not untrusted public traffic.
+
 ---
 
 ## Features

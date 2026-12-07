@@ -47,35 +47,6 @@
   const roomId = decodeURIComponent(slug);
   appEl.style.display = 'flex';
 
-  // ── iOS Safari virtual-keyboard viewport sync ────────────
-  // On iOS Safari, opening the keyboard scrolls the visual viewport without shrinking 100dvh,
-  // and closing it can leave window.scrollY > 0 with overflow:hidden blocking scroll-back.
-  // Keeping .comp-app locked to visualViewport height/offsetTop + snapping scrollY back to 0 fixes both.
-  function syncViewport() {
-    const vv = window.visualViewport;
-    if (vv) {
-      appEl.style.height = `${Math.round(vv.height)}px`;
-      appEl.style.top = `${Math.round(vv.offsetTop)}px`;
-    }
-    if (window.scrollY !== 0 || document.documentElement.scrollTop !== 0) {
-      window.scrollTo(0, 0);
-    }
-    if (activeTab === 'chat' && chatLog) {
-      chatLog.scrollTop = chatLog.scrollHeight;
-    }
-  }
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', syncViewport);
-    window.visualViewport.addEventListener('scroll', syncViewport);
-    syncViewport();
-  }
-  window.addEventListener('orientationchange', () => setTimeout(syncViewport, 200));
-  document.addEventListener('focusout', e => {
-    if (!e.target?.matches?.('input, textarea')) return;
-    setTimeout(() => { window.scrollTo(0, 0); syncViewport(); }, 80);
-    setTimeout(() => { window.scrollTo(0, 0); syncViewport(); }, 300);
-  });
-
   // ── State ────────────────────────────────────────────────
   let me = null;
   let customEmojis = [];
@@ -723,4 +694,33 @@
   socket.on('error-msg', msg => toast(msg));
   socket.on('pause-denied', ({ waitSec }) => toast(`Wait ${waitSec}s to pause again`));
   socket.on('resync-denied', ({ waitSec }) => toast(waitSec ? `Resync available in ${waitSec}s` : 'Nothing playing to resync'));
+
+  // ── iOS Safari virtual-keyboard viewport sync ────────────
+  // On iOS Safari, opening the keyboard scrolls the visual viewport without shrinking 100dvh,
+  // and closing it can leave window.scrollY > 0 with overflow:hidden blocking scroll-back.
+  // Keeping .comp-app locked to visualViewport height/offsetTop + snapping scrollY back to 0 fixes both.
+  function syncViewport() {
+    const vv = window.visualViewport;
+    if (vv) {
+      appEl.style.height = `${Math.round(vv.height)}px`;
+      appEl.style.top = `${Math.round(vv.offsetTop)}px`;
+    }
+    if (window.scrollY !== 0 || document.documentElement.scrollTop !== 0) {
+      window.scrollTo(0, 0);
+    }
+    if (activeTab === 'chat' && chatLog) {
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewport);
+    window.visualViewport.addEventListener('scroll', syncViewport);
+    syncViewport();
+  }
+  window.addEventListener('orientationchange', () => setTimeout(syncViewport, 200));
+  document.addEventListener('focusout', e => {
+    if (!e.target?.matches?.('input, textarea')) return;
+    setTimeout(() => { window.scrollTo(0, 0); syncViewport(); }, 80);
+    setTimeout(() => { window.scrollTo(0, 0); syncViewport(); }, 300);
+  });
 })();

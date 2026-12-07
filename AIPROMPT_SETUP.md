@@ -2,7 +2,7 @@
 
 **For people:** point your AI assistant (Claude, ChatGPT, Copilot, Cursor, …) at this file and say *"help me set up Playdarr"*. For example:
 
-> Read https://github.com/tf-anguskong/Playdarr/blob/master/AIPROMPT_SETUP.md and help me install Playdarr.
+> Read https://github.com/playdarr/Playdarr/blob/master/AIPROMPT_SETUP.md and help me install Playdarr.
 
 > **Before you start: you need a working Plex, Jellyfin, or Emby server on your local network (LAN).** Playdarr doesn't include or install a media server. It connects to a Plex, Jellyfin, or Emby server you already run, streams from its libraries, and signs people in with accounts on that server. Your media server must already be installed and have at least one library on a machine the Playdarr host can reach over the LAN. *(Note: Live TV rooms are only supported with Plex.)*
 
@@ -61,7 +61,7 @@ An XML reply containing `machineIdentifier` (Plex) or a JSON reply containing `S
 ## 3. Get the code and write `.env`
 
 ```bash
-git clone https://github.com/tf-anguskong/Playdarr.git
+git clone https://github.com/playdarr/Playdarr.git
 cd Playdarr
 cp .env.example .env
 ```
@@ -173,7 +173,7 @@ Check it with `docker exec playdarr vainfo` (should list H.264 encode entries) a
 
 Tell the user:
 
-- **Updating:** `git pull` then `docker compose up --build -d`. (If they switched `docker-compose.yml` to the published image `ghcr.io/tf-anguskong/playdarr:latest` — x86-64 and ARM64 — it's `docker compose pull` then `docker compose up -d`.)
+- **Updating:** `git pull` then `docker compose up --build -d`. (If they switched `docker-compose.yml` to the published image `ghcr.io/playdarr/playdarr:latest` — x86-64 and ARM64 — it's `docker compose pull` then `docker compose up -d`.)
 - **Data:** everything persistent (sessions, settings, scheduled nights, webhooks, people) lives in the Docker volume mounted at `/data`. Rooms and chat are in memory and end on restart, by design. Backups: [Data, Backups and Updates](wiki/Data-Backups-and-Updates.md).
 - **Admin panel** (`/admin`, owner only): Discord webhooks, people and nicknames, always-on rooms, and the Settings page.
 - **Android TV app:** [Playdarr for Android TV](https://github.com/tf-anguskong/Playdarr-AndroidTV) connects to this server.

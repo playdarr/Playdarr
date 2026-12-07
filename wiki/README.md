@@ -12,7 +12,7 @@ GitHub keeps a wiki in its own git repository, which only exists after the first
 2. Push these files into the wiki repository:
 
    ```bash
-   git clone https://github.com/tf-anguskong/Playdarr.wiki.git
+   git clone https://github.com/playdarr/Playdarr.wiki.git
    cp wiki/*.md Playdarr.wiki/        # includes _Sidebar.md; skip this README if you like
    rm Playdarr.wiki/README.md         # optional: the wiki doesn't need it
    cd Playdarr.wiki

@@ -7,8 +7,8 @@ ARG VERSION=dev
 ARG REVISION=unknown
 
 LABEL org.opencontainers.image.title="Playdarr" \
-      org.opencontainers.image.description="Synchronized movie, TV and Live TV watching from Plex" \
-      org.opencontainers.image.source="https://github.com/tf-anguskong/Playdarr" \
+      org.opencontainers.image.description="Synchronized movie, TV, and Live TV watch parties for Plex, Jellyfin, and Emby" \
+      org.opencontainers.image.source="https://github.com/playdarr/Playdarr" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$REVISION"

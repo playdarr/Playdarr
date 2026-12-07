@@ -2,7 +2,7 @@
 
 A checklist for a brand-new install, ending with a working admin panel and a Discord test message. Allow about 15 minutes.
 
-> 🤖 Prefer to be guided? Point your AI assistant at [AIPROMPT_SETUP.md](https://github.com/tf-anguskong/Playdarr/blob/master/AIPROMPT_SETUP.md) and ask it to help you install Playdarr.
+> 🤖 Prefer to be guided? Point your AI assistant at [AIPROMPT_SETUP.md](https://github.com/playdarr/Playdarr/blob/master/AIPROMPT_SETUP.md) and ask it to help you install Playdarr.
 
 ## 1. Prerequisites
 
@@ -14,7 +14,7 @@ A checklist for a brand-new install, ending with a working admin panel and a Dis
 ## 2. Configure
 
 ```bash
-git clone https://github.com/tf-anguskong/Playdarr.git
+git clone https://github.com/playdarr/Playdarr.git
 cd Playdarr
 cp .env.example .env
 ```

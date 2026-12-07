@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Playdarr Docker image for x86-64 and ARM64 on this machine and publish it to GHCR.
 #
-#   scripts/release.sh             build + push ghcr.io/tf-anguskong/playdarr:<version>, :<major.minor>, :latest,
+#   scripts/release.sh             build + push ghcr.io/playdarr/playdarr:<version>, :<major.minor>, :latest,
 #                                  then tag the commit v<version> and push the tag
 #   scripts/release.sh --dry-run   build both architectures but push nothing and tag nothing
 #
@@ -10,7 +10,7 @@
 # with a token that has the write:packages scope.
 set -euo pipefail
 
-IMAGE="${IMAGE:-ghcr.io/tf-anguskong/playdarr}"
+IMAGE="${IMAGE:-ghcr.io/playdarr/playdarr}"
 PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64}"
 BUILDER="playdarr-builder"
 DRY_RUN=0

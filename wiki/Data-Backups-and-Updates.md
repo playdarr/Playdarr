@@ -56,7 +56,7 @@ docker compose up --build -d        # add -f docker-compose.yml -f docker-compos
 docker compose logs -f
 ```
 
-If your `docker-compose.yml` uses the published image (`image: ghcr.io/tf-anguskong/playdarr:latest` instead of `build: .`), update with:
+If your `docker-compose.yml` uses the published image (`image: ghcr.io/playdarr/playdarr:latest` instead of `build: .`), update with:
 
 ```bash
 docker compose pull

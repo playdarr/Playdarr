@@ -138,7 +138,7 @@ Whoever owns the Plex server is the admin (see *Server-owner admin* above) and g
 ### 1. Clone and configure
 
 ```bash
-git clone https://github.com/tf-anguskong/Playdarr.git
+git clone https://github.com/playdarr/Playdarr.git
 cd Playdarr
 cp .env.example .env
 ```
@@ -198,7 +198,7 @@ docker compose logs -f
 
 Playdarr will be available at `http://localhost:3000` (or whichever `PORT` you configured).
 
-**Prefer a prebuilt image?** Releases are published for x86-64 and ARM64 (Raspberry Pi 4/5, Apple Silicon, ARM NAS boxes) at `ghcr.io/tf-anguskong/playdarr`. In `docker-compose.yml`, replace `build: .` with `image: ghcr.io/tf-anguskong/playdarr:latest` (or a version such as `:1.0.0`), then:
+**Prefer a prebuilt image?** Releases are published for x86-64 and ARM64 (Raspberry Pi 4/5, Apple Silicon, ARM NAS boxes) at `ghcr.io/playdarr/playdarr`. In `docker-compose.yml`, replace `build: .` with `image: ghcr.io/playdarr/playdarr:latest` (or a version such as `:1.4.4`), then:
 
 ```bash
 docker compose pull

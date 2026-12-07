@@ -1,6 +1,6 @@
 {
   "name": "playdarr",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Synchronized movie watching from Plex",
   "license": "MIT",
   "main": "src/server.js",

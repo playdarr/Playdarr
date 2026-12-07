@@ -18,6 +18,7 @@ async function loadUser() {
   currentUserId = user.id || null;
   isAdmin = !!user.isAdmin;
   if (isAdmin) {
+    document.getElementById('perf-link').style.display = 'inline';
     document.getElementById('admin-link').style.display = 'inline';
     document.getElementById('user-name').insertAdjacentHTML('afterend', ' <span class="admin-badge" title="Media server administrator">admin</span>');
     renderRooms(lastRooms);

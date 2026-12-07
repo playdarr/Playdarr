@@ -18,6 +18,7 @@
     "express-session": "^1.17.3",
     "helmet": "^8.3.0",
     "obscenity": "0.4.6",
+    "qrcode": "^1.5.4",
     "session-file-store": "^1.5.0",
     "sharp": "0.35.6",
     "socket.io": "^4.8.4"

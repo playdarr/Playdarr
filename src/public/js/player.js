@@ -838,7 +838,7 @@ document.getElementById('close-shortcuts-modal')?.addEventListener('click', () =
 shortcutsModal?.addEventListener('click', e => { if (e.target === shortcutsModal) setShortcutsModal(false); });
 
 function anyWatchModalOpen() {
-  return ['movie-modal', 'show-modal', 'channel-modal', 'vote-overlay'].some(id => {
+  return ['movie-modal', 'show-modal', 'channel-modal', 'vote-overlay', 'companion-modal'].some(id => {
     const el = document.getElementById(id);
     return el && el.style.display !== 'none';
   });
@@ -888,6 +888,9 @@ document.addEventListener('keydown', e => {
     if (shortcutsModal && shortcutsModal.style.display !== 'none') {
       e.preventDefault(); setShortcutsModal(false); return;
     }
+    if (companionModal && companionModal.style.display !== 'none') {
+      e.preventDefault(); closeCompanionModal(); return;
+    }
     if (theaterMode && !anyWatchModalOpen()) {
       e.preventDefault(); setTheaterMode(false); return;
     }
@@ -932,6 +935,10 @@ document.addEventListener('keydown', e => {
     if ((roomType === 'movie' || roomType === 'tv') && currentKey) {
       e.preventDefault(); toggleSubtitlesShortcut();
     }
+  } else if (key === 'p') {
+    e.preventDefault();
+    if (companionModal && companionModal.style.display !== 'none') closeCompanionModal();
+    else openCompanionModal();
   }
 });
 
@@ -3717,4 +3724,91 @@ cancelIntermissionBtn.addEventListener('click', () => socket.emit('cancel-interm
     updateMuteIcon();
   });
 })();
+
+// ── Phone Companion QR modal ───────────────────────────────────────────────
+const companionModal      = document.getElementById('companion-modal');
+const companionQrBox      = document.getElementById('companion-qr-box');
+const companionQrMeta     = document.getElementById('companion-qr-meta');
+const companionRemoteWrap = document.getElementById('companion-remote-wrap');
+const companionAllowRem   = document.getElementById('companion-allow-remote');
+const companionRegenBtn   = document.getElementById('companion-regen-btn');
+const companionCopyBtn    = document.getElementById('companion-copy-btn');
+let companionLastUrl      = '';
+let companionExpiresAt    = 0;
+let companionTimer        = null;
+
+function updateCompanionCountdown() {
+  if (!companionQrMeta || !companionExpiresAt) return;
+  const rem = Math.max(0, Math.ceil((companionExpiresAt - Date.now()) / 1000));
+  if (rem <= 0) {
+    companionQrMeta.textContent = 'Code expired — tap "New code" to generate another.';
+    if (companionTimer) { clearInterval(companionTimer); companionTimer = null; }
+    return;
+  }
+  const m = Math.floor(rem / 60);
+  const s = String(rem % 60).padStart(2, '0');
+  companionQrMeta.textContent = `Single-use code · expires in ${m}:${s}`;
+}
+
+async function fetchCompanionQr() {
+  if (!companionQrBox) return;
+  companionLastUrl = '';
+  companionExpiresAt = 0;
+  if (companionTimer) { clearInterval(companionTimer); companionTimer = null; }
+  if (companionCopyBtn) companionCopyBtn.disabled = true;
+  if (companionQrMeta) companionQrMeta.textContent = '';
+  companionQrBox.innerHTML = '<div class="loading">Generating QR code…</div>';
+  if (companionRemoteWrap) companionRemoteWrap.style.display = isHost ? 'flex' : 'none';
+  try {
+    const res = await fetch('/api/companion/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId, allowRemote: !!(isHost && companionAllowRem?.checked) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not generate QR code');
+    companionLastUrl = data.url || '';
+    companionExpiresAt = data.expiresAt || 0;
+    const img = document.createElement('img');
+    img.src = data.qrDataUrl;
+    img.alt = 'Scan to open Playdarr Phone Companion';
+    img.className = 'companion-qr-img';
+    companionQrBox.innerHTML = '';
+    companionQrBox.appendChild(img);
+    if (companionCopyBtn) companionCopyBtn.disabled = !companionLastUrl;
+    updateCompanionCountdown();
+    companionTimer = setInterval(updateCompanionCountdown, 1000);
+  } catch (err) {
+    companionQrBox.innerHTML = `<div class="companion-qr-err">${esc(err.message)}</div>`;
+  }
+}
+
+function openCompanionModal() {
+  if (!companionModal) return;
+  companionModal.style.display = 'flex';
+  fetchCompanionQr();
+}
+
+function closeCompanionModal() {
+  if (!companionModal) return;
+  companionModal.style.display = 'none';
+  if (companionTimer) { clearInterval(companionTimer); companionTimer = null; }
+}
+
+document.getElementById('companion-btn')?.addEventListener('click', openCompanionModal);
+document.getElementById('sidebar-companion-btn')?.addEventListener('click', openCompanionModal);
+document.getElementById('close-companion-modal')?.addEventListener('click', closeCompanionModal);
+companionModal?.addEventListener('click', e => { if (e.target === companionModal) closeCompanionModal(); });
+companionRegenBtn?.addEventListener('click', fetchCompanionQr);
+companionAllowRem?.addEventListener('change', fetchCompanionQr);
+companionCopyBtn?.addEventListener('click', async () => {
+  if (!companionLastUrl) return;
+  try {
+    await navigator.clipboard.writeText(companionLastUrl);
+    companionCopyBtn.textContent = 'Copied!';
+    setTimeout(() => { companionCopyBtn.textContent = 'Copy link'; }, 1800);
+  } catch {
+    showNotif('Could not copy link');
+  }
+});
 

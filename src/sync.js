@@ -13,6 +13,7 @@ const notifier = require('./notifier');
 const voting = require('./voting');
 const alwaysOn = require('./always-on');
 const settings = require('./settings');
+const companion = require('./companion');
 
 const rooms        = new Map(); // roomId -> Room
 const inviteTokens = new Map(); // inviteToken -> roomId
@@ -81,6 +82,7 @@ class Room {
     this.position       = 0;
     this.lastUpdate     = Date.now();
     this.viewers        = new Map(); // socketId -> viewer info
+    this.companions     = new Map(); // socketId -> phone companion info (never counted as viewers/hosts)
     this.chatSeq        = 0;
     this.chatHistory    = [];        // last CHAT_HISTORY messages (see chat())
     this.mutedIds       = null;      // Set of user ids the host/owner muted in chat, until the room closes
@@ -146,6 +148,7 @@ class Room {
 
   broadcast(io, event, data) {
     this.viewers.forEach((_, sid) => io.to(sid).emit(event, data));
+    this.companions.forEach((_, sid) => io.to(sid).emit(event, data));
   }
 
   // Every chat line goes through here: it gets an id and a send time, and the last CHAT_HISTORY are kept so a
@@ -199,7 +202,10 @@ function closeRoom(io, room, reason) {
     // An always-on room never goes away: everyone is sent out and the room goes back to waiting
     room.broadcast(io, 'room-closed', { reason });
     room.viewers.forEach((_, sid) => socketToRoom.delete(sid));
+    room.companions.forEach((_, sid) => socketToRoom.delete(sid));
     room.viewers.clear();
+    room.companions.clear();
+    companion.clearRoom(room.id);
     resetPersistentRoom(io, room);
     return;
   }
@@ -210,6 +216,9 @@ function closeRoom(io, room, reason) {
   if (room.unclaimedTimer)    clearTimeout(room.unclaimedTimer);
   room.broadcast(io, 'room-closed', { reason });
   room.viewers.forEach((_, sid) => socketToRoom.delete(sid));
+  room.companions.forEach((_, sid) => socketToRoom.delete(sid));
+  room.companions.clear();
+  companion.clearRoom(room.id);
   stopRelay(room.id);
   clearRoomManifest(room.id);   // end its Plex transcode; the keepalive would hold it open for hours
   uploads.removeRoom(room.id);
@@ -343,7 +352,16 @@ function removeViewer(io, room, targetSocketId, byUser, { ban = false } = {}) {
   room.viewers.delete(targetSocketId);
   socketToRoom.delete(targetSocketId);
   maybeFinalizeVote(io, room);
-  if (ban && target.id) (room.bannedIds || (room.bannedIds = new Set())).add(target.id);
+  if (ban && target.id) {
+    (room.bannedIds || (room.bannedIds = new Set())).add(target.id);
+    for (const [csid, c] of room.companions) {
+      if (String(c.id) === String(target.id)) {
+        io.to(csid).emit('kicked', { byAdmin: !!byUser.isAdmin });
+        room.companions.delete(csid);
+        socketToRoom.delete(csid);
+      }
+    }
+  }
   room.broadcastViewers(io);
   broadcastRoomList(io);
   console.log(`[Room] ${byUser.name}${byUser.isAdmin ? ' (admin)' : ''} kicked "${target.name}" from "${room.name}"${ban ? ' (blocked from rejoining)' : ''}`);
@@ -806,12 +824,19 @@ function setupSync(io, enabledRoomTypes) {
       } catch (err) { fail(err); }
     });
 
-    const isAdmin = !!user.isAdmin && !user.isGuest;
+    const isCompanion = !!user.isCompanion;
+    const isAdmin = !!user.isAdmin && !user.isGuest && !isCompanion;
     if (isAdmin) socket.join('admins');
     // Host controls: the room's host, and the server owner in any room they're in (alongside the host, who keeps the
     // seat). The host's *player* role (Live TV clock, episode advance, retune) stays with room.hostSocketId.
     const hosts = room => !!room && (socket.id === room.hostSocketId || (isAdmin && room.viewers.has(socket.id)));
-    socket.emit('room-list', roomListFor(isAdmin));
+    // Opt-in playback remote from a host's paired phone companion (auto-revoked if host seat moves away)
+    const companionRemote = room => {
+      const c = room?.companions?.get(socket.id);
+      if (!c?.allowRemote) return false;
+      return [...room.viewers.values()].some(v => String(v.id) === String(c.id) && (v.isHost || v.isAdmin));
+    };
+    if (!isCompanion) socket.emit('room-list', roomListFor(isAdmin));
 
     // ── Admin: close any room (server owner only) ──────────
     socket.on('admin-close-room', ({ roomId } = {}) => {
@@ -836,7 +861,7 @@ function setupSync(io, enabledRoomTypes) {
 
     // ── Create room (Plex users only) ──────────────────────
     socket.on('create-room', async ({ name, roomType, youtubeUrl, preload } = {}) => {
-      if (user.isGuest) return socket.emit('error-msg', 'Guests cannot create rooms');
+      if (isCompanion || user.isGuest) return socket.emit('error-msg', 'Guests cannot create rooms');
       name = sanitizeText((name || '').trim().slice(0, 60)) || undefined;
       if (name && !wordfilter.isClean(name)) return socket.emit('error-msg', 'Please pick a room name without offensive words.');
 
@@ -889,6 +914,7 @@ function setupSync(io, enabledRoomTypes) {
     // ── Join room from watch page ──────────────────────────
     // Allowed if: host, OR guest who arrived via a valid invite token (stored in session)
     socket.on('join-room', ({ roomId }) => {
+      if (isCompanion) return socket.emit('room-error', 'Use the companion page for this device');
       const room = rooms.get(roomId);
       if (!room) return socket.emit('room-error', 'Room not found');
       if (room.bannedIds?.has(user.id) && !isAdmin) {
@@ -968,6 +994,62 @@ function setupSync(io, enabledRoomTypes) {
       console.log(`[Room] ${user.name} joined "${room.name}"`);
     });
 
+    // ── Join room as a phone companion (chat, reactions, vote, optional host remote — no video) ──
+    socket.on('join-companion', ({ roomId } = {}) => {
+      const room = rooms.get(roomId);
+      if (!room) return socket.emit('room-error', 'Room not found or already closed');
+      if (room.bannedIds?.has(user.id) && !isAdmin) {
+        return socket.emit('room-error', 'You have been removed from this room');
+      }
+      if (isCompanion) {
+        if (user.companionRoomId !== room.id) {
+          return socket.emit('room-error', 'This companion link is for a different room');
+        }
+      } else {
+        const isHost = !room.hostIsGuest && !user.isGuest && String(user.id) === String(room.hostId);
+        const hasValidInvite = user.inviteToken === room.inviteToken;
+        if (!isHost && !hasValidInvite && user.isGuest) {
+          return socket.emit('room-error', 'Access denied — scan the QR code from inside the room');
+        }
+      }
+
+      const allowRemote = isCompanion
+        ? !!user.companionAllowRemote
+        : (isAdmin || [...room.viewers.values()].some(v => String(v.id) === String(user.id) && v.isHost));
+
+      room.companions.set(socket.id, {
+        socketId: socket.id,
+        id: user.id,
+        name: user.displayName || user.name,
+        picture: user.picture || null,
+        isGuest: !!user.isGuest,
+        allowRemote,
+      });
+      socketToRoom.set(socket.id, room);
+
+      socket.emit('room-state', {
+        ...room.state(),
+        isHost: false,
+        hostControls: false,
+        isAdmin: false,
+        isCompanion: true,
+        companionRemote: companionRemote(room),
+        me: { id: user.id, name: user.displayName || user.name, isGuest: !!user.isGuest },
+        emojis: emojis.publicList(),
+      });
+      socket.emit('chat-history', room.chatHistory);
+      socket.emit('viewers', Array.from(room.viewers.values()).map(v => ({
+        socketId: v.socketId, name: v.name, picture: v.picture, isGuest: v.isGuest, isHost: v.isHost, isAdmin: v.isAdmin,
+      })));
+      if (room.mutedIds?.has(String(user.id))) socket.emit('chat-muted', { muted: true });
+      if (room.vote) {
+        socket.emit('vote-started', voting.publicState(room.vote, user.id));
+        if (room.vote.status === 'done') socket.emit('vote-result', { id: room.vote.id, ...voting.finalize(room.vote) });
+        else socket.emit('vote-progress', voting.progress(room.vote, viewerUserIds(room)));
+      }
+      console.log(`[Companion] ${user.displayName || user.name} paired to "${room.name}"${allowRemote ? ' (remote)' : ''}`);
+    });
+
     // ── Select movie (host only) ───────────────────────────
     // The browser only names the item; title and part are looked up in Plex (preloadRoom), so a host
     // (who may be a guest in an always-on room) can't inject a title or point the room at another file.
@@ -994,8 +1076,9 @@ function setupSync(io, enabledRoomTypes) {
         }
         room.vote = voting.create(candidates, clean, matched);
         console.log(`[Vote] "${room.name}" started with ${candidates.length} of ${matched} matching movies`);
-        // Per-user payload: a refreshed page gets its own earlier swipes back
+        // Per-user payload: a refreshed page (or paired phone companion) gets its own earlier swipes back
         room.viewers.forEach((v, sid) => io.to(sid).emit('vote-started', voting.publicState(room.vote, v.id)));
+        room.companions.forEach((c, sid) => io.to(sid).emit('vote-started', voting.publicState(room.vote, c.id)));
         broadcastVoteProgress(io, room);
       } catch (err) {
         console.error('[Vote] deck error:', err.message);
@@ -1007,6 +1090,10 @@ function setupSync(io, enabledRoomTypes) {
       const room = socketToRoom.get(socket.id);
       if (!room?.vote || room.vote.id !== voteId) return;
       if (!voting.cast(room.vote, user.id, user.displayName || user.name, String(ratingKey), yes)) return;
+      // Sync this user's own other devices (e.g. TV/laptop + phone companion) so neither has to re-swipe the card
+      const synced = voting.publicState(room.vote, user.id);
+      room.viewers.forEach((v, sid) => { if (sid !== socket.id && String(v.id) === String(user.id)) io.to(sid).emit('vote-started', synced); });
+      room.companions.forEach((c, sid) => { if (sid !== socket.id && String(c.id) === String(user.id)) io.to(sid).emit('vote-started', synced); });
       maybeFinalizeVote(io, room);
     });
 
@@ -1211,9 +1298,10 @@ function setupSync(io, enabledRoomTypes) {
       await doRetune(room, io);
     });
 
-    // ── Playback (anyone in room, unless locked; Live TV: the host and the server owner) ───────────
-    // The page never sends these from a Live TV guest, but the rule has to hold for a hand-made client too.
-    const mayControl = room => hosts(room) || (room.roomType !== 'livetv' && !room.settings.playbackLocked);
+    // ── Playback (anyone in room, unless locked; Live TV: the host and the server owner; companions: only if opted-in remote) ──
+    const mayControl = room => (room.companions.has(socket.id)
+      ? companionRemote(room)
+      : (hosts(room) || (room.roomType !== 'livetv' && !room.settings.playbackLocked)));
 
     socket.on('play', ({ position }) => {
       const room = socketToRoom.get(socket.id);
@@ -1375,9 +1463,11 @@ function setupSync(io, enabledRoomTypes) {
       const room = socketToRoom.get(socket.id);
       if (!room || room.mutedIds?.has(String(user.id)) || !typingLimiter.allow(socket.id)) return;
       room.viewers.forEach((_, sid) => { if (sid !== socket.id) io.to(sid).emit('typing', { sid: socket.id, name: user.displayName || user.name }); });
+      room.companions.forEach((_, sid) => { if (sid !== socket.id) io.to(sid).emit('typing', { sid: socket.id, name: user.displayName || user.name }); });
     });
     function typingStopped(room) {
       room.viewers.forEach((_, sid) => { if (sid !== socket.id) io.to(sid).emit('typing', { sid: socket.id, stop: true }); });
+      room.companions.forEach((_, sid) => { if (sid !== socket.id) io.to(sid).emit('typing', { sid: socket.id, stop: true }); });
     }
 
     // Mute someone in chat (host or server owner). Lasts until the room closes, keyed by user id so a refresh
@@ -1392,6 +1482,7 @@ function setupSync(io, enabledRoomTypes) {
       else room.mutedIds?.delete(id);
       const by = user.displayName || user.name;
       room.viewers.forEach((v, sid) => { if (String(v.id) === id) io.to(sid).emit('chat-muted', { muted: !!muted, by }); });
+      room.companions.forEach((c, sid) => { if (String(c.id) === id) io.to(sid).emit('chat-muted', { muted: !!muted, by }); });
       room.broadcastViewers(io);
       console.log(`[Room] ${by} ${muted ? 'muted' : 'unmuted'} ${target.name} in "${room.name}"`);
     });
@@ -1400,11 +1491,12 @@ function setupSync(io, enabledRoomTypes) {
     socket.on('reaction', ({ emoji }) => {
       const room = socketToRoom.get(socket.id);
       if (!room) return;
+      if (room.mutedIds?.has(String(user.id))) return;
       if (!room.settings.reactionsEnabled) return;
       if (!reactionLimiter.allow(socket.id)) return;
       if (!emojis.isReaction(emoji)) return;
-      const picture = room.viewers.get(socket.id)?.picture || user.picture || null;
-      console.log(`[Reaction] ${user.displayName || user.name} (${user.isGuest ? 'guest' : 'plex'}) picture=${picture ? String(picture).slice(0, 90) : 'none'}`);
+      const picture = room.viewers.get(socket.id)?.picture || room.companions.get(socket.id)?.picture || user.picture || null;
+      console.log(`[Reaction] ${user.displayName || user.name} (${user.isGuest ? 'guest' : 'user'}) picture=${picture ? String(picture).slice(0, 90) : 'none'}`);
       room.broadcast(io, 'reaction', { emoji, name: user.displayName || user.name, picture });
     });
 
@@ -1453,7 +1545,7 @@ function setupSync(io, enabledRoomTypes) {
     // Parks everyone at the host's current position (paused), then resumes them together after RESYNC_SECONDS.
     socket.on('force-resync', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || !hosts(room)) return;
+      if (!room || (!hosts(room) && !companionRemote(room))) return;
       if (!room.movieKey && !room.youtubeVideoId) return socket.emit('resync-denied', { reason: 'nothing-playing' });
       if (room.countdownTimer || room.intermissionTimer || room.resyncTimer) return socket.emit('resync-denied', { reason: 'busy' });
       const wait = (room.lastResyncAt || 0) + RESYNC_COOLDOWN_MS - Date.now();
@@ -1485,7 +1577,7 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('start-countdown', ({ seconds } = {}) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || !hosts(room)) return;
+      if (!room || (!hosts(room) && !companionRemote(room))) return;
       if (room.countdownTimer) { clearTimeout(room.countdownTimer); room.countdownTimer = null; }
 
       const SECONDS = (Number.isInteger(seconds) && seconds >= 1 && seconds <= 99) ? seconds : 10;
@@ -1503,7 +1595,7 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('cancel-countdown', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || !hosts(room)) return;
+      if (!room || (!hosts(room) && !companionRemote(room))) return;
       if (room.countdownTimer) { clearTimeout(room.countdownTimer); room.countdownTimer = null; }
       room.broadcast(io, 'countdown-cancelled');
     });
@@ -1511,7 +1603,7 @@ function setupSync(io, enabledRoomTypes) {
     // ── Intermission (host only) ───────────────────────────
     socket.on('start-intermission', ({ minutes } = {}) => {
       const room = socketToRoom.get(socket.id);
-      if (!room || !hosts(room)) return;
+      if (!room || (!hosts(room) && !companionRemote(room))) return;
 
       const MINS     = (Number.isInteger(minutes) && minutes >= 1 && minutes <= 120) ? minutes : 10;
       const DURATION = MINS * 60 * 1000;
@@ -1544,7 +1636,7 @@ function setupSync(io, enabledRoomTypes) {
 
     socket.on('cancel-intermission', () => {
       const room = socketToRoom.get(socket.id);
-      if (!room || !hosts(room)) return;
+      if (!room || (!hosts(room) && !companionRemote(room))) return;
       if (!room.intermissionTimer) return;
       clearTimeout(room.intermissionTimer);
       room.intermissionTimer  = null;
@@ -1615,6 +1707,9 @@ function setupSync(io, enabledRoomTypes) {
       const room = socketToRoom.get(socket.id);
       socketToRoom.delete(socket.id);
       if (!room) return;
+
+      // Phone companion disconnect: never affects viewer count, host ownership, or room timers
+      if (room.companions.delete(socket.id)) return;
 
       room.viewers.delete(socket.id);
       maybeFinalizeVote(io, room);
@@ -1787,6 +1882,9 @@ function applyRename(userId, name, by = null) {
       if (v.isHost) room.hostName = shown;
       touched = true;
     }
+    for (const c of room.companions.values()) {
+      if (String(c.id) === userId) c.name = name || c.name;
+    }
     if (!touched) continue;
     room.broadcastViewers(_io);
     if (by && oldName && name) room.chat(_io, { name: by, text: `✏️ renamed ${oldName} to ${name}`, isSystem: true });
@@ -1800,6 +1898,13 @@ function applyRename(userId, name, by = null) {
 function chatRoomFor(user, roomId, { upload = false } = {}) {
   const room = rooms.get(roomId);
   if (!room || !user) return null;
+  if (user.isCompanion) {
+    if (user.companionRoomId !== room.id) return null;
+    const paired = [...room.companions.values()].some(c => String(c.id) === String(user.id));
+    if (!paired) return null;
+    if (upload && room.mutedIds?.has(String(user.id))) return null;
+    return room;
+  }
   if (user.isGuest && room.inviteToken !== user.inviteToken) return null;
   const here = [...room.viewers.values()].some(v => String(v.id) === String(user.id));
   if (!here) return null;

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d10">
+  <title>Playdarr · Companion</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="companion-page">
+  <!-- Error / Expired / Closed state -->
+  <div id="comp-error-screen" class="comp-error-screen" style="display:none">
+    <div class="comp-error-card">
+      <div class="comp-error-icon">📱</div>
+      <h2 id="comp-error-title">Link expired</h2>
+      <p id="comp-error-msg">Scan a fresh Phone Companion QR code from inside the Playdarr video player.</p>
+    </div>
+  </div>
+
+  <!-- Main mobile companion shell -->
+  <div id="comp-app" class="comp-app" style="display:none">
+    <header class="comp-header">
+      <div class="comp-header-main">
+        <div class="comp-room-row">
+          <span id="comp-status-dot" class="comp-dot" title="Connecting…"></span>
+          <h1 id="comp-room-name" class="comp-room-name">Connecting…</h1>
+        </div>
+        <div id="comp-now-playing" class="comp-now-playing">Nothing playing yet</div>
+      </div>
+      <div class="comp-header-meta">
+        <span id="comp-viewer-pill" class="comp-pill">0 watching</span>
+        <span id="comp-user-pill" class="comp-user-pill"></span>
+      </div>
+    </header>
+
+    <!-- Main tab panels -->
+    <main class="comp-main">
+      <!-- Chat tab -->
+      <section id="tab-chat" class="comp-panel is-active" role="tabpanel">
+        <div id="comp-chat-log" class="comp-chat-log"></div>
+        <div id="comp-typing" class="comp-typing"></div>
+        <div id="comp-reply-bar" class="comp-reply-bar" style="display:none">
+          <span id="comp-reply-text" class="comp-reply-text"></span>
+          <button id="comp-reply-cancel" class="comp-icon-btn" type="button" aria-label="Cancel reply">✕</button>
+        </div>
+
+        <!-- Inline emoji / GIF drawer -->
+        <div id="comp-drawer" class="comp-drawer" style="display:none">
+          <div class="comp-drawer-head">
+            <span id="comp-drawer-title">Emojis</span>
+            <button id="comp-drawer-close" class="comp-icon-btn" type="button" aria-label="Close">✕</button>
+          </div>
+          <div id="comp-gif-search-row" class="comp-gif-search-row" style="display:none">
+            <input id="comp-gif-input" class="comp-input" type="search" placeholder="Search Giphy…" autocomplete="off">
+          </div>
+          <div id="comp-drawer-body" class="comp-drawer-body"></div>
+        </div>
+
+        <form id="comp-chat-form" class="comp-composer">
+          <button id="comp-emoji-btn" class="comp-tool-btn" type="button" title="Emojis" aria-label="Emojis">☺</button>
+          <button id="comp-gif-btn" class="comp-tool-btn" type="button" title="GIFs" aria-label="GIFs" style="display:none">GIF</button>
+          <button id="comp-img-btn" class="comp-tool-btn" type="button" title="Upload image" aria-label="Upload image" style="display:none">📎</button>
+          <input id="comp-img-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <input id="comp-chat-input" class="comp-input" type="text" maxlength="500" placeholder="Send a message…" autocomplete="off">
+          <button id="comp-send-btn" class="comp-send-btn" type="submit" aria-label="Send">➤</button>
+        </form>
+      </section>
+
+      <!-- Reactions tab -->
+      <section id="tab-react" class="comp-panel" role="tabpanel">
+        <div class="comp-react-wrap">
+          <p id="comp-react-hint" class="comp-hint">Tap an emoji to float it across everyone’s screen.</p>
+          <div id="comp-react-grid" class="comp-react-grid"></div>
+        </div>
+      </section>
+
+      <!-- Movie Vote tab -->
+      <section id="tab-vote" class="comp-panel" role="tabpanel">
+        <div id="comp-vote-empty" class="comp-empty-state">
+          <div class="comp-empty-icon">🗳</div>
+          <h3>No active Movie Vote</h3>
+          <p>When the host starts a Movie Vote, cards will appear here so you can swipe right from your phone.</p>
+        </div>
+        <div id="comp-vote-active" class="comp-vote-active" style="display:none">
+          <div id="comp-vote-progress" class="comp-vote-progress"></div>
+          <div id="comp-vote-stage" class="comp-vote-stage"></div>
+          <div id="comp-vote-actions" class="comp-vote-actions">
+            <button id="comp-vote-no" class="comp-vote-btn comp-vote-no" type="button" aria-label="No">✕</button>
+            <button id="comp-vote-yes" class="comp-vote-btn comp-vote-yes" type="button" aria-label="Yes">♥</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Optional Host Remote tab -->
+      <section id="tab-remote" class="comp-panel" role="tabpanel">
+        <div class="comp-remote-wrap">
+          <div class="comp-remote-status">
+            <div id="comp-remote-title" class="comp-remote-title">Nothing playing</div>
+            <div id="comp-remote-time" class="comp-remote-time">0:00</div>
+          </div>
+          <div class="comp-remote-primary">
+            <button id="comp-rem-back" class="comp-rem-btn" type="button">-15s</button>
+            <button id="comp-rem-play" class="comp-rem-btn comp-rem-main" type="button">▶ Play</button>
+            <button id="comp-rem-fwd" class="comp-rem-btn" type="button">+15s</button>
+          </div>
+          <div class="comp-remote-secondary">
+            <button id="comp-rem-resync" class="comp-rem-action" type="button">⟳ Force resync</button>
+            <button id="comp-rem-countdown" class="comp-rem-action" type="button">⏱ 5s Countdown</button>
+            <button id="comp-rem-intermission" class="comp-rem-action" type="button">☕ 10m Intermission</button>
+          </div>
+          <p class="comp-hint">Playback controls are only active while you are the room host.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom navigation bar -->
+    <nav class="comp-tabs" role="tablist">
+      <button class="comp-tab is-active" data-tab="chat" type="button" role="tab" aria-selected="true">
+        <span class="comp-tab-ico">💬</span>
+        <span>Chat</span>
+        <span id="comp-badge-chat" class="comp-badge" style="display:none"></span>
+      </button>
+      <button class="comp-tab" data-tab="react" type="button" role="tab" aria-selected="false">
+        <span class="comp-tab-ico">🎉</span>
+        <span>React</span>
+      </button>
+      <button class="comp-tab" data-tab="vote" type="button" role="tab" aria-selected="false">
+        <span class="comp-tab-ico">🗳</span>
+        <span>Vote</span>
+        <span id="comp-badge-vote" class="comp-badge comp-badge-dot" style="display:none"></span>
+      </button>
+      <button id="comp-tab-remote-btn" class="comp-tab" data-tab="remote" type="button" role="tab" aria-selected="false" style="display:none">
+        <span class="comp-tab-ico">🎛</span>
+        <span>Remote</span>
+      </button>
+    </nav>
+
+    <div id="comp-toast" class="comp-toast" style="display:none"></div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/companion.js"></script>
+</body>
+</html>

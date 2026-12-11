@@ -129,8 +129,8 @@ async function forRoom(room, imageUrl, { invite = true } = {}) {
       if (/^https:\/\//i.test(thumb || '')) card.image = thumb;
     } catch {}
   } else if (room.roomType === 'youtube' && room.youtubeVideoId) {
-    card.title = `▶ ${room.name}`;
-    card.lines.push('Watching YouTube together', who);
+    card.title = `${room.youtubeIsLive ? '🔴' : '▶'} ${room.movieTitle || room.name}`;
+    card.lines.push(room.youtubeIsLive ? 'Watching a YouTube livestream together' : 'Watching YouTube together', who);
     if (/^[\w-]{6,20}$/.test(room.youtubeVideoId)) { card.image = `https://i.ytimg.com/vi/${room.youtubeVideoId}/hqdefault.jpg`; card.large = true; }
   } else {
     card.title = `🍿 ${room.name}`;

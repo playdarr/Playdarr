@@ -35,11 +35,17 @@ let guideFetchedAt   = 0;
 const GUIDE_CLIENT_TTL = 10_000;  // don't re-ask the server more than every 10s
 
 // ── YouTube state ──────────────────────────────────────────
-let ytApiLoaded   = false;
-let ytApiReady    = false;
-let ytPlayer      = null;
-let ytVideoId     = null;
-let pendingYtInit = null;
+let ytApiLoaded    = false;
+let ytApiReady     = false;
+let ytPlayer       = null;
+let ytPlayerReady  = false;
+let ytVideoId      = null;
+let ytIsLive       = false;
+let ytLiveEdge     = false;
+let pendingYtInit  = null;
+let ytPendingState = null;
+let ytLastPos      = null;
+let ytLastAt       = 0;
 
 const autoplayOnLoad = new URLSearchParams(location.search).has('autoplay');
 
@@ -215,6 +221,8 @@ function applyState(state) {
   }
   // Hide YouTube player if switching room types
   document.getElementById('yt-player-container').style.display = 'none';
+  const ytLiveBar = document.getElementById('yt-live-bar');
+  if (ytLiveBar) ytLiveBar.style.display = 'none';
   document.getElementById('livetv-info').style.display = 'none';
   document.getElementById('guide-toggle-btn').style.display = 'none';
   closeGuide();
@@ -847,11 +855,11 @@ function anyWatchModalOpen() {
 function togglePlaybackShortcut() {
   if (followsOnly() || (roomSettings.playbackLocked && !isHost)) return;
   if (roomType === 'youtube') {
-    if (!ytPlayer || !ytVideoId) return;
+    if (!ytPlayer || !ytPlayerReady || !ytVideoId) return;
     const playing = ytPlayer.getPlayerState?.() === YT.PlayerState.PLAYING;
     const pos = ytPlayer.getCurrentTime?.() || 0;
     if (playing) { ytPause(); socket.emit('pause', { position: pos }); }
-    else { ytPlay(); socket.emit('play', { position: pos }); }
+    else { ytPlay(); socket.emit('play', { position: pos, liveEdge: ytIsNearLiveEdge() }); }
     return;
   }
   if (!currentKey || video.style.display === 'none') return;
@@ -1594,7 +1602,7 @@ setInterval(() => {
   let pos = null;
   if ((roomType === 'movie' || roomType === 'tv' || roomType === 'livetv') && currentKey && !video.paused && !video.ended) {
     pos = roomType === 'livetv' ? liveAbs() : video.currentTime;
-  } else if (roomType === 'youtube' && ytPlayer && ytVideoId) {
+  } else if (roomType === 'youtube' && ytPlayer && ytPlayerReady && ytVideoId) {
     if (ytPlayer.getPlayerState?.() === YT.PlayerState.PLAYING) {
       pos = ytPlayer.getCurrentTime?.();
     }
@@ -1626,17 +1634,17 @@ window.onYouTubeIframeAPIReady = function() {
   ytApiReady = true;
   if (pendingYtInit) {
     const p = pendingYtInit; pendingYtInit = null;
-    createYtPlayer(p.videoId, p.targetTime, p.shouldPlay);
+    createYtPlayer(p.videoId, p.targetTime, p.shouldPlay, p.liveEdge);
   }
 };
 
-function initYtPlayer(videoId, targetTime, shouldPlay) {
+function initYtPlayer(videoId, targetTime, shouldPlay, liveEdge = false) {
   loadYouTubeApi();
   if (!ytApiReady) {
-    pendingYtInit = { videoId, targetTime, shouldPlay };
+    pendingYtInit = { videoId, targetTime, shouldPlay, liveEdge };
     return;
   }
-  createYtPlayer(videoId, targetTime, shouldPlay);
+  createYtPlayer(videoId, targetTime, shouldPlay, liveEdge);
 }
 
 function ensureYtDiv() {
@@ -1645,22 +1653,106 @@ function ensureYtDiv() {
   if (!div) {
     div = document.createElement('div');
     div.id = 'yt-player';
-    container.appendChild(div);
+    container.prepend(div);
   }
   return div;
 }
 
-function createYtPlayer(videoId, targetTime, shouldPlay) {
+function ytHideError() {
+  const el = document.getElementById('yt-error-overlay');
+  if (el) el.style.display = 'none';
+}
+
+function ytShowError(code) {
+  const el = document.getElementById('yt-error-overlay');
+  if (!el) return;
+  const msgs = {
+    2:   'Invalid YouTube video ID. Check the URL and try again.',
+    5:   'The browser’s HTML5 player could not play this stream. Try clicking Retry or reloading.',
+    100: 'This video is unavailable, private, or has been removed on YouTube.',
+    101: 'The video owner has disabled playback inside embedded players.',
+    150: 'The video owner has disabled playback inside embedded players.',
+    153: 'YouTube blocked the embed request (Error 153 — missing/blocked referrer header). Check browser privacy shields or open over HTTPS/localhost.',
+  };
+  const titleNode = document.getElementById('yt-error-title');
+  const msgNode   = document.getElementById('yt-error-msg');
+  const openNode  = document.getElementById('yt-error-open');
+  if (titleNode) titleNode.textContent = `YouTube couldn’t play this video (Error ${code})`;
+  if (msgNode) msgNode.textContent = msgs[code] || `YouTube returned playback error code ${code}.`;
+  if (openNode && ytVideoId) openNode.href = `https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`;
+  el.style.display = 'flex';
+}
+
+function ytIsNearLiveEdge(p = ytPlayer) {
+  if (!ytIsLive || !p || !ytPlayerReady) return false;
+  const dur = p.getDuration?.() || 0;
+  if (dur <= 0) return true; // non-DVR livestream is always at live edge
+  const cur = p.getCurrentTime?.() || 0;
+  return (dur - cur) <= 18;
+}
+
+function ytSeekToLive(p = ytPlayer) {
+  if (!p || !ytPlayerReady) return;
+  const dur = p.getDuration?.() || 0;
+  if (dur > 0) {
+    try { p.seekTo(dur, true); } catch {}
+  }
+  ytPlay(p);
+}
+
+function updateYtLiveBar() {
+  const bar = document.getElementById('yt-live-bar');
+  const statusEl = document.getElementById('yt-live-status');
+  const goBtn = document.getElementById('yt-golive-btn');
+  if (!bar) return;
+  if (roomType !== 'youtube' || !ytVideoId || !ytIsLive) {
+    bar.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'flex';
+  const canControl = isHost || !roomSettings.playbackLocked;
+  let behindSec = 0;
+  if (ytPlayer && ytPlayerReady) {
+    const dur = ytPlayer.getDuration?.() || 0;
+    const cur = ytPlayer.getCurrentTime?.() || 0;
+    if (dur > 0 && cur > 0) behindSec = Math.max(0, Math.round(dur - cur));
+  }
+  const atLive = ytLiveEdge && behindSec <= 20;
+  if (statusEl) {
+    if (atLive) {
+      statusEl.innerHTML = '<span class="yt-live-dot is-live"></span> LIVE';
+    } else if (behindSec > 20) {
+      const m = Math.floor(behindSec / 60), s = behindSec % 60;
+      statusEl.innerHTML = `<span class="yt-live-dot"></span> -${m}:${String(s).padStart(2, '0')} behind live`;
+    } else {
+      statusEl.innerHTML = '<span class="yt-live-dot"></span> LIVE STREAM';
+    }
+  }
+  if (goBtn) {
+    goBtn.style.display = (canControl && !atLive) ? 'inline-flex' : 'none';
+  }
+}
+
+function createYtPlayer(videoId, targetTime, shouldPlay, liveEdge = false) {
   const container = document.getElementById('yt-player-container');
   container.style.display = 'block';
   noMovie.style.display = 'none';
   video.style.display = 'none';
+  ytHideError();
 
   if (ytPlayer && ytVideoId === videoId) {
+    if (!ytPlayerReady) {
+      ytPendingState = { targetTime, shouldPlay, liveEdge };
+      return;
+    }
     // Same video — just sync position/state
     isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
-    ytPlayer.seekTo(targetTime, true);
-    if (shouldPlay) ytPlay(); else ytPause();
+    if (liveEdge && shouldPlay) {
+      ytSeekToLive();
+    } else {
+      if (targetTime > 0) ytPlayer.seekTo(targetTime, true);
+      if (shouldPlay) ytPlay(); else ytPause();
+    }
     releaseSyncLock();
     return;
   }
@@ -1669,33 +1761,78 @@ function createYtPlayer(videoId, targetTime, shouldPlay) {
     try { ytPlayer.destroy(); } catch {}
     ytPlayer = null;
   }
+  ytPlayerReady = false;
+  ytPendingState = null;
+  ytLastPos = null;
+  ytLastAt = 0;
 
   ytVideoId = videoId;
   // A different video while YouTube is in Picture in Picture: load it in the PiP window
-  if (ytPipInner?.YT?.Player) { buildYtPlayer(ytPipInner.YT, ytPipDiv(), videoId, targetTime, shouldPlay); return; }
+  if (ytPipInner?.YT?.Player) { buildYtPlayer(ytPipInner.YT, ytPipDiv(), videoId, targetTime, shouldPlay, liveEdge); return; }
   ensureYtDiv();
-  buildYtPlayer(YT, 'yt-player', videoId, targetTime, shouldPlay);
+  buildYtPlayer(YT, 'yt-player', videoId, targetTime, shouldPlay, liveEdge);
 }
 
 // One YT.Player, in the page or in the Picture in Picture window (each has its own copy of the IFrame API, because
 // the player talks to the API in whichever window holds its iframe). `origin` is always the page's, so YouTube
 // accepts it from the PiP window too.
-function buildYtPlayer(YTns, el, videoId, targetTime, shouldPlay) {
+function buildYtPlayer(YTns, el, videoId, targetTime, shouldPlay, liveEdge = false) {
+  ytPlayerReady = false;
+  ytHideError();
   ytPlayer = new YTns.Player(el, {
     videoId,
     // No width/height here: '100%' made YouTube draw the video hugely zoomed on wide layouts (a black frame with
-    // stray captions). The iframe is stretched by CSS instead (#yt-player iframe; yt-pip.html), as it always was.
-    playerVars: { rel: 0, modestbranding: 1, playsinline: 1, origin: location.origin },
+    // stray captions). The iframe is stretched by CSS instead (#yt-player; yt-pip.html), as it always was.
+    playerVars: {
+      enablejsapi: 1,
+      rel: 0,
+      playsinline: 1,
+      origin: location.origin,
+      widget_referrer: location.origin,
+    },
     events: {
       onReady(e) {
+        ytPlayerReady = true;
+        try { e.target.getIframe?.()?.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin'); } catch {}
+
+        // Detect live streams directly from YouTube IFrame API as a fallback/confirmation
+        try {
+          const vd = e.target.getVideoData?.();
+          if (vd?.isLive && !ytIsLive) {
+            ytIsLive = true;
+            if (isHost) socket.emit('yt-live-status', { isLive: true });
+          }
+        } catch {}
+
+        const desired = ytPendingState || { targetTime, shouldPlay, liveEdge };
+        ytPendingState = null;
+
         isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
-        e.target.seekTo(targetTime, true);
-        if (shouldPlay) ytPlay(e.target); else ytPause(e.target);
+        if (desired.liveEdge && desired.shouldPlay) {
+          ytSeekToLive(e.target);
+        } else if (!desired.shouldPlay && desired.targetTime <= 0) {
+          // Fresh paused VOD at 0:00 — leave cued cleanly without forcing a buffer/pause cycle
+          ytWant = false;
+          ytStarted = false;
+        } else {
+          if (desired.targetTime > 0) {
+            try { e.target.seekTo(desired.targetTime, true); } catch {}
+          }
+          if (desired.shouldPlay) ytPlay(e.target); else ytPause(e.target);
+        }
+        ytLastPos = e.target.getCurrentTime?.() ?? null;
+        ytLastAt = performance.now();
+        updateYtLiveBar();
         releaseSyncLock();
       },
-      onStateChange: onYtStateChange
+      onStateChange: onYtStateChange,
+      onError(e) {
+        console.warn('[YouTube] Player error:', e?.data);
+        ytShowError(e?.data);
+      }
     }
   });
+  try { ytPlayer.getIframe?.()?.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin'); } catch {}
 }
 
 // What the page last asked the YouTube player to do. A state change that matches it is the player obeying (it can
@@ -1704,21 +1841,43 @@ function buildYtPlayer(YTns, el, videoId, targetTime, shouldPlay) {
 let ytWant = null;        // true = asked to play, false = asked to pause
 let ytStarted = false;    // has it actually played since it was last asked to?
 function ytPlay(p = ytPlayer) {
+  if (!p || !ytPlayerReady) return;
   ytWant = true;
   ytStarted = p.getPlayerState?.() === YT.PlayerState.PLAYING;
   p.playVideo();
 }
-function ytPause(p = ytPlayer) { ytWant = false; p.pauseVideo(); }
+function ytPause(p = ytPlayer) {
+  if (!p || !ytPlayerReady) return;
+  ytWant = false;
+  p.pauseVideo();
+}
 
 function onYtStateChange(event) {
+  if (!ytPlayer || !ytPlayerReady) return;
   const s = event.data, P = YT.PlayerState;
+  socket.emit('buffering-state', { buffering: s === P.BUFFERING });
+
   if (s === P.PLAYING) {
     ytStarted = true;
+    ytHideError();
+    try {
+      const vd = ytPlayer.getVideoData?.();
+      if (vd?.isLive && !ytIsLive) {
+        ytIsLive = true;
+        if (isHost) socket.emit('yt-live-status', { isLive: true });
+      }
+    } catch {}
+    ytLastPos = ytPlayer.getCurrentTime?.() ?? null;
+    ytLastAt  = performance.now();
+    updateYtLiveBar();
     if (ytWant === true || isSyncing) return;            // doing what it was told
     if (roomSettings.playbackLocked && !isHost) { ytPause(); return; }
     ytWant = true;                                       // the viewer pressed play
-    socket.emit('play', { position: ytPlayer.getCurrentTime() });
+    socket.emit('play', { position: ytPlayer.getCurrentTime?.() || 0, liveEdge: ytIsNearLiveEdge() });
   } else if (s === P.PAUSED) {
+    ytLastPos = ytPlayer.getCurrentTime?.() ?? null;
+    ytLastAt  = performance.now();
+    updateYtLiveBar();
     if (ytWant === false) return;                        // doing what it was told
     if (ytWant === true && !ytStarted) {
       // Told to play but never started: the browser blocked autoplay with sound. Muted autoplay is always allowed,
@@ -1730,14 +1889,66 @@ function onYtStateChange(event) {
       return;
     }
     if (isSyncing) return;
+    if (roomSettings.playbackLocked && !isHost) { ytPlay(); return; }
     ytWant = false;                                      // the viewer pressed pause
-    if (roomSettings.playbackLocked && !isHost) return;
-    socket.emit('pause', { position: ytPlayer.getCurrentTime() });
+    socket.emit('pause', { position: ytPlayer.getCurrentTime?.() || 0 });
   }
 }
 
+// YouTube's IFrame API has no onSeek event: watch for deliberate scrubs (or clicking "LIVE") and sync them.
+setInterval(() => {
+  if (roomType !== 'youtube' || !ytPlayer || !ytPlayerReady || !ytVideoId) return;
+  updateYtLiveBar();
+  const st = ytPlayer.getPlayerState?.();
+  if (st === YT.PlayerState.BUFFERING || st === YT.PlayerState.UNSTARTED || st === YT.PlayerState.CUED) return;
+  const cur = ytPlayer.getCurrentTime?.();
+  const now = performance.now();
+  if (typeof cur !== 'number' || !isFinite(cur)) return;
+
+  if (!isSyncing && ytLastPos != null && (isHost || !roomSettings.playbackLocked)) {
+    const dt = Math.max(0, (now - ytLastAt) / 1000);
+    const expected = st === YT.PlayerState.PLAYING ? ytLastPos + dt : ytLastPos;
+    const jump = Math.abs(cur - expected);
+    const threshold = st === YT.PlayerState.PLAYING ? 3.5 : 1.5;
+    if (jump > threshold) {
+      const liveEdge = ytIsNearLiveEdge();
+      ytLiveEdge = liveEdge;
+      socket.emit('seek', { position: cur, liveEdge });
+      updateYtLiveBar();
+    }
+  }
+  ytLastPos = cur;
+  ytLastAt = now;
+}, 500);
+
+socket.on('yt-go-live', () => {
+  if (roomType !== 'youtube' || !ytPlayer || !ytPlayerReady) return;
+  ytIsLive = true;
+  ytLiveEdge = true;
+  isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
+  ytSeekToLive();
+  updateYtLiveBar();
+  releaseSyncLock();
+});
+
+document.getElementById('yt-golive-btn')?.addEventListener('click', () => {
+  if (roomType !== 'youtube' || !ytVideoId) return;
+  socket.emit('yt-go-live');
+});
+
+document.getElementById('yt-error-retry')?.addEventListener('click', () => {
+  if (roomType !== 'youtube' || !ytVideoId) return;
+  const vid = ytVideoId;
+  ytVideoId = null;
+  const st = lastKnownState || {};
+  createYtPlayer(vid, st.position || 0, !!st.playing, !!st.youtubeLiveEdge);
+});
+
 function applyYtState(state) {
   titleEl.textContent = state.movieTitle || (state.youtubeVideoId ? 'YouTube' : 'No video selected');
+  ytIsLive   = !!state.youtubeIsLive;
+  ytLiveEdge = !!state.youtubeLiveEdge;
+  updateYtLiveBar();
 
   if (!state.youtubeVideoId) {
     document.getElementById('yt-player-container').style.display = 'none';
@@ -1749,33 +1960,58 @@ function applyYtState(state) {
   noMovie.style.display = 'none';
   // state.position is already the room's position at the moment the update was sent; adding
   // (Date.now() - state.lastUpdate) would mix the client's and server's wall clocks (skew becomes sync error)
-  const targetTime = state.position;
+  const targetTime = state.position || 0;
 
   if (state.youtubeVideoId !== ytVideoId || !ytPlayer) {
     isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
-    initYtPlayer(state.youtubeVideoId, targetTime, state.playing);
+    initYtPlayer(state.youtubeVideoId, targetTime, state.playing, ytLiveEdge);
+    return;
+  }
+
+  if (!ytPlayerReady) {
+    ytPendingState = { targetTime, shouldPlay: state.playing, liveEdge: ytLiveEdge };
     return;
   }
 
   const ytState   = ytPlayer.getPlayerState?.();
   const ytPlaying = ytState === YT.PlayerState.PLAYING;
+  const ytBuff    = ytState === YT.PlayerState.BUFFERING;
 
-  if (state.playing && !ytPlaying) {
+  if (ytLiveEdge && state.playing) {
+    if (!ytPlaying && !ytBuff) {
+      isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
+      ytSeekToLive();
+      releaseSyncLock();
+    } else if (ytPlaying && targetTime > 0) {
+      const dur = ytPlayer.getDuration?.() || 0;
+      const cur = ytPlayer.getCurrentTime?.() || 0;
+      // On a DVR livestream at the live edge, only correct big drift (> 10s) toward the host's live point
+      if (dur > 0 && Math.abs(cur - targetTime) > 10) {
+        isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
+        ytPlayer.seekTo(Math.min(targetTime, dur), true);
+        releaseSyncLock();
+      }
+    }
+    return;
+  }
+
+  if (state.playing && !ytPlaying && !ytBuff) {
     isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
-    ytPlayer.seekTo(targetTime, true);
+    if (targetTime > 0) ytPlayer.seekTo(targetTime, true);
     ytPlay();
     releaseSyncLock();
   } else if (!state.playing && ytPlaying) {
     isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
-    ytPlayer.seekTo(targetTime, true);
+    if (targetTime > 0) ytPlayer.seekTo(targetTime, true);
     ytPause();
     releaseSyncLock();
   }
 
-  if (!state.playing) return;
+  if (!state.playing || ytBuff) return;
 
-  const drift = (ytPlayer.getCurrentTime?.() || 0) - targetTime;
-  if (Math.abs(drift) > 5) {
+  const cur = ytPlayer.getCurrentTime?.() || 0;
+  const drift = cur - targetTime;
+  if (Math.abs(drift) > 4) {
     isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
     ytPlayer.seekTo(targetTime, true);
     releaseSyncLock();
@@ -1788,13 +2024,21 @@ document.getElementById('yt-url-input')?.addEventListener('keydown', e => {
   if (e.key === 'Enter') setYoutubeUrl();
 });
 
+const YT_ALLOWED_HOSTS = new Set([
+  'youtu.be', 'youtube.com', 'www.youtube.com', 'm.youtube.com',
+  'music.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com',
+]);
+
 function setYoutubeUrl() {
-  const url    = document.getElementById('yt-url-input')?.value.trim();
-  const errEl  = document.getElementById('yt-url-error');
+  let url = document.getElementById('yt-url-input')?.value.trim();
+  const errEl = document.getElementById('yt-url-error');
   if (!url) { errEl.textContent = 'URL required'; errEl.style.display = 'block'; return; }
+  if (!/^https?:\/\//i.test(url) && /^(?:(?:www|m|music)\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\//i.test(url)) {
+    url = 'https://' + url;
+  }
   try {
     const u = new URL(url);
-    if (u.hostname !== 'youtu.be' && u.hostname !== 'youtube.com' && u.hostname !== 'www.youtube.com') {
+    if (!YT_ALLOWED_HOSTS.has(u.hostname.toLowerCase())) {
       errEl.textContent = 'Must be a YouTube URL'; errEl.style.display = 'block'; return;
     }
   } catch { errEl.textContent = 'Invalid URL'; errEl.style.display = 'block'; return; }
@@ -2137,7 +2381,7 @@ async function openYtPip() {
     if (inner?.YT?.loaded && inner.YT.Player) {
       clearInterval(poll);
       ytPipInner = inner;
-      if (ytVideoId) buildYtPlayer(inner.YT, ytPipDiv(), ytVideoId, t, playing);
+      if (ytVideoId) buildYtPlayer(inner.YT, ytPipDiv(), ytVideoId, t, playing, ytLiveEdge);
     } else if (Date.now() - started > 15000) {
       clearInterval(poll);
       showNotif('⚠️ YouTube didn’t load in Picture in Picture');
@@ -2160,7 +2404,7 @@ function closeYtPip(w) {
   ytVideoId = null;   // so createYtPlayer builds a new player rather than seeking a destroyed one
   if (roomType === 'youtube' && vid) {
     isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
-    createYtPlayer(vid, t, playing);
+    createYtPlayer(vid, t, playing, ytLiveEdge);
   }
   refreshPipBtn();
 }
@@ -2221,7 +2465,7 @@ socket.on('resync', ({ seconds = 2, position, by } = {}) => {
   isSyncing = true; setSyncing(true); clearTimeout(syncTimer);
   try {
     if (roomType === 'youtube') {
-      if (ytPlayer && ytPlayer.seekTo) { ytPlayer.seekTo(position, true); ytPause(); }
+      if (ytPlayer && ytPlayerReady && ytPlayer.seekTo) { ytPlayer.seekTo(position, true); ytPause(); }
     } else {
       video.pause();
       if (roomType === 'livetv') { if (liveTlOffset != null) liveSeekAbs(position); }
@@ -2994,7 +3238,7 @@ socket.on('chat-muted', ({ muted, by } = {}) => {
 
 // ── Sending ──
 function chatVideoTime() {
-  if (roomType === 'youtube' && ytPlayer && ytVideoId) {
+  if (roomType === 'youtube' && ytPlayer && ytPlayerReady && ytVideoId) {
     const t = ytPlayer.getCurrentTime?.();
     if (typeof t === 'number' && isFinite(t)) return Math.floor(t);
   } else if ((roomType === 'movie' || roomType === 'tv') && currentKey) {

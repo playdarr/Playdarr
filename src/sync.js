@@ -21,30 +21,9 @@ const inviteTokens = new Map(); // inviteToken -> roomId
 const socketToRoom = new Map(); // socketId -> Room
 
 let _io = null; // set in setupSync, used by createScheduledRoom
+const { extractYoutubeId, fetchYoutubeInfo } = require('./youtube');
+
 let _enabledRoomTypes = { movie: true, tv: true, youtube: true, livetv: false };
-
-async function fetchYoutubeTitle(videoId) {
-  try {
-    const res = await axios.get('https://www.youtube.com/oembed', {
-      params: { url: `https://www.youtube.com/watch?v=${videoId}`, format: 'json' },
-      timeout: 5000
-    });
-    return res.data?.title || null;
-  } catch {
-    return null;
-  }
-}
-
-function extractYoutubeId(url) {
-  try {
-    const u = new URL(url);
-    if (u.hostname === 'youtu.be') return u.pathname.slice(1).split(/[?#]/)[0] || null;
-    if (u.hostname === 'youtube.com' || u.hostname === 'www.youtube.com') {
-      return u.searchParams.get('v') || null;
-    }
-  } catch {}
-  return null;
-}
 
 class Room {
   constructor({ hostId, hostName, hostPicture, name }) {
@@ -74,7 +53,9 @@ class Room {
     this.movieKey       = null;
     this.movieTitle     = null;
     this.partId         = null;
-    this.youtubeVideoId = null;
+    this.youtubeVideoId  = null;
+    this.youtubeIsLive   = false;
+    this.youtubeLiveEdge = false;
     this.tvShowKey      = null;
     this.tvShowTitle    = null;
     this.tvEpisodeList  = []; // [{ ratingKey, title, index, parentIndex }]
@@ -102,6 +83,8 @@ class Room {
       roomType: this.roomType,
       movieKey: this.movieKey, movieTitle: this.movieTitle, partId: this.partId,
       youtubeVideoId: this.youtubeVideoId,
+      youtubeIsLive: this.youtubeIsLive,
+      youtubeLiveEdge: this.youtubeLiveEdge,
       tvShowTitle: this.tvShowTitle || null,
       hasNextEpisode: this.roomType === 'tv' && this.tvEpisodeIndex < this.tvEpisodeList.length - 1,
       liveTvChannel:      this.liveTvChannel,
@@ -136,6 +119,7 @@ class Room {
       viewerCount: this.viewers.size,
       hasMovie: !!this.movieKey,
       youtubeVideoId: this.youtubeVideoId,
+      youtubeIsLive: this.youtubeIsLive,
       liveTvChannel: this.liveTvChannel || this.pendingChannels?.[0]?.channel || null,
       liveTvChannelCount: this.liveTvChannels.length || this.pendingChannels?.length || 0,
       // Who is in the room — only sent to the server owner's sockets, who can kick from the lobby
@@ -892,7 +876,20 @@ function setupSync(io, enabledRoomTypes) {
       const room = new Room({ hostId: user.id, hostName: user.displayName || user.name, hostPicture: user.picture, name });
       room.roomType = type;
       room.youtubeVideoId = youtubeVideoId;
-      if (youtubeVideoId) room.movieTitle = await fetchYoutubeTitle(youtubeVideoId);
+      if (youtubeVideoId) {
+        const ytInfo = await fetchYoutubeInfo(youtubeVideoId);
+        room.movieTitle      = ytInfo.title;
+        room.youtubeIsLive   = !!ytInfo.isLive;
+        room.youtubeLiveEdge = !!ytInfo.isLive;
+        if (ytInfo.isLive) {
+          room.playing    = true;
+          room.position   = 0;
+          room.lastUpdate = Date.now();
+        }
+        if (ytInfo.playableInEmbed === false) {
+          room.chat(io, { name: 'YouTube', text: '⚠️ Embedding may be disabled by this video’s owner on YouTube.', isSystem: true });
+        }
+      }
       if (preload) {
         try {
           const title = preload.kind === 'livetv' ? await preloadLiveTv(room, preload) : await preloadRoom(room, preload);
@@ -1196,13 +1193,49 @@ function setupSync(io, enabledRoomTypes) {
       if (!room || !hosts(room)) return;
       if (room.roomType !== 'youtube') return;
       const videoId = extractYoutubeId(youtubeUrl || '');
-      if (!videoId) return;
-      room.youtubeVideoId = videoId;
-      room.movieTitle = await fetchYoutubeTitle(videoId);
-      room.playing = false; room.position = 0; room.lastUpdate = Date.now();
-      console.log(`[Room] \"${room.name}\" → YouTube ${videoId} \"${room.movieTitle || 'unknown'}\"`);
+      if (!videoId) return socket.emit('error-msg', 'Invalid YouTube URL');
+      const ytInfo = await fetchYoutubeInfo(videoId);
+      if (!hosts(room)) return;
+      room.youtubeVideoId  = videoId;
+      room.movieTitle      = ytInfo.title;
+      room.youtubeIsLive   = !!ytInfo.isLive;
+      room.youtubeLiveEdge = !!ytInfo.isLive;
+      room.playing         = !!ytInfo.isLive;
+      room.position        = 0;
+      room.lastUpdate      = Date.now();
+      console.log(`[Room] "${room.name}" → YouTube ${videoId}${ytInfo.isLive ? ' [LIVE]' : ''} "${room.movieTitle || 'unknown'}"`);
       room.broadcastState(io);
       broadcastRoomList(io);
+      if (ytInfo.playableInEmbed === false) {
+        room.chat(io, { name: 'YouTube', text: '⚠️ Embedding may be disabled by this video’s owner on YouTube.', isSystem: true });
+      }
+    });
+
+    // Host reports client-side live detection (e.g. if watch-page scrape timed out or a Premiere went live)
+    socket.on('yt-live-status', ({ isLive } = {}) => {
+      const room = socketToRoom.get(socket.id);
+      if (!room || !hosts(room) || room.roomType !== 'youtube') return;
+      const next = !!isLive;
+      if (room.youtubeIsLive === next) return;
+      room.youtubeIsLive = next;
+      if (next && room.position === 0) room.youtubeLiveEdge = true;
+      room.broadcastState(io);
+      broadcastRoomList(io);
+    });
+
+    // Snap everyone in a YouTube livestream back to the live edge
+    socket.on('yt-go-live', () => {
+      const room = socketToRoom.get(socket.id);
+      if (!room || room.roomType !== 'youtube' || !room.youtubeVideoId) return;
+      if (!mayControl(room)) return;
+      room.youtubeIsLive   = true;
+      room.youtubeLiveEdge = true;
+      room.playing         = true;
+      room.position        = 0;
+      room.lastUpdate      = Date.now();
+      room.broadcast(io, 'yt-go-live');
+      room.broadcastState(io);
+      room.chat(io, { name: user.displayName || user.name, text: '🔴 jumped to live', isSystem: true });
     });
 
     // ── Select live TV channel (host only, livetv rooms) ──
@@ -1312,7 +1345,7 @@ function setupSync(io, enabledRoomTypes) {
       ? companionRemote(room)
       : (hosts(room) || (room.roomType !== 'livetv' && !room.settings.playbackLocked)));
 
-    socket.on('play', ({ position }) => {
+    socket.on('play', ({ position, liveEdge } = {}) => {
       const room = socketToRoom.get(socket.id);
       if (!room) return;
       if (room.resyncTimer) return;   // a resync is counting down; it will resume everyone itself
@@ -1320,6 +1353,9 @@ function setupSync(io, enabledRoomTypes) {
       if (!mayControl(room)) return;
       room.position = validPosition(position) ?? room.currentPosition();
       room.playing = true; room.lastUpdate = Date.now();
+      if (room.roomType === 'youtube' && room.youtubeIsLive) {
+        room.youtubeLiveEdge = !!liveEdge;
+      }
       room.broadcastState(io);
       room.chat(io, {
         name: user.displayName || user.name,
@@ -1329,7 +1365,7 @@ function setupSync(io, enabledRoomTypes) {
       });
     });
 
-    socket.on('pause', ({ position }) => {
+    socket.on('pause', ({ position } = {}) => {
       const room = socketToRoom.get(socket.id);
       if (!room) return;
       if (room.resyncTimer) return;
@@ -1344,6 +1380,7 @@ function setupSync(io, enabledRoomTypes) {
       if (room.roomType === 'livetv') room.lastPauseAt = Date.now();
       room.position = validPosition(position) ?? room.currentPosition();
       room.playing = false; room.lastUpdate = Date.now();
+      if (room.roomType === 'youtube') room.youtubeLiveEdge = false;
       room.broadcastState(io);
       room.chat(io, {
         name: user.displayName || user.name,
@@ -1353,7 +1390,7 @@ function setupSync(io, enabledRoomTypes) {
       });
     });
 
-    socket.on('seek', ({ position }) => {
+    socket.on('seek', ({ position, liveEdge } = {}) => {
       const room = socketToRoom.get(socket.id);
       if (!room) return;
       if (room.resyncTimer) return;
@@ -1361,6 +1398,9 @@ function setupSync(io, enabledRoomTypes) {
       if (!seekLimiter.allow(socket.id)) return;
       if (validPosition(position) == null) return;
       room.position = position; room.lastUpdate = Date.now();
+      if (room.roomType === 'youtube') {
+        room.youtubeLiveEdge = !!(room.youtubeIsLive && liveEdge);
+      }
       room.broadcastState(io);
       // Live TV: the host's player is the room clock and doesn't chase, so a seek by the server owner is handed to it
       // (otherwise the host's next position report would pull the room straight back).
@@ -1561,9 +1601,18 @@ function setupSync(io, enabledRoomTypes) {
       if (wait > 0) return socket.emit('resync-denied', { reason: 'cooldown', waitSec: Math.ceil(wait / 1000) });
       room.lastResyncAt = Date.now();
 
-      // Where "now" is: Live TV trusts the host's own player (its latest report), everything else the room clock
+      // YouTube livestream at the live edge: snap everyone back to live instead of parking paused at 0
+      if (room.roomType === 'youtube' && room.youtubeIsLive && room.youtubeLiveEdge) {
+        room.playing = true; room.lastUpdate = Date.now();
+        room.broadcast(io, 'yt-go-live');
+        room.broadcastState(io);
+        room.chat(io, { name: user.displayName || user.name, text: '🔴 synced everyone to live', isSystem: true });
+        return;
+      }
+
+      // Where "now" is: Live TV and YouTube trust the host's latest report when fresh, everything else the room clock
       let position = room.currentPosition();
-      if (room.roomType === 'livetv' && room.playing) {
+      if ((room.roomType === 'livetv' || room.roomType === 'youtube') && room.playing) {
         const hv = room.viewers.get(room.hostSocketId);
         if (hv?.reportedTime != null && hv.reportedAt != null && Date.now() - hv.reportedAt < 3000) {
           position = hv.reportedTime + (Date.now() - hv.reportedAt) / 1000;
@@ -1693,6 +1742,11 @@ function setupSync(io, enabledRoomTypes) {
       if (typeof position !== 'number' || !isFinite(position) || position < 0) return;
       viewer.reportedTime = position;
       viewer.reportedAt   = Date.now();
+      // Anchor YouTube live-edge rooms to the host's live stream clock so drift badges & latecomers match
+      if (room.roomType === 'youtube' && room.youtubeIsLive && room.youtubeLiveEdge && room.playing && socket.id === room.hostSocketId && position > 0) {
+        room.position = position;
+        room.lastUpdate = Date.now();
+      }
     });
 
     // ── Buffering state ────────────────────────────────────

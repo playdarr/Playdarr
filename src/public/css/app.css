@@ -1065,9 +1065,31 @@ body {
   background: #000;
   z-index: 1;
 }
-#yt-player { width: 100%; height: 100%; display: block; }
-#yt-player iframe { width: 100% !important; height: 100% !important; border: none; display: block; }
+#yt-player, #yt-player iframe { width: 100% !important; height: 100% !important; border: none; display: block; }
 .yt-pip-note, .video-pip-note { display: none; }
+.yt-live-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.4rem 0.6rem; border-radius: 6px;
+  background: var(--pd-bg-deep); border: 1px solid var(--pd-border-strong);
+}
+.yt-live-status {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font: 600 11px/1 var(--pd-font-mono); letter-spacing: .06em; color: var(--pd-text-2);
+}
+.yt-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--pd-text-muted); flex-shrink: 0; }
+.yt-live-dot.is-live { background: #e5484d; box-shadow: 0 0 8px rgba(229, 72, 77, .85); animation: perfPulse 1.8s ease-in-out infinite; }
+.yt-error-overlay {
+  position: absolute; inset: 0; z-index: 15; display: flex; align-items: center; justify-content: center;
+  padding: 1.5rem; background: rgba(10, 12, 16, .92);
+}
+.yt-error-card {
+  max-width: 420px; width: 100%; text-align: center; padding: 1.5rem; border-radius: 10px;
+  background: var(--pd-bg-elevated); border: 1px solid var(--pd-border-strong);
+}
+.yt-error-icon { font-size: 2rem; margin-bottom: 0.45rem; }
+.yt-error-card h3 { margin: 0 0 0.45rem; font-size: 1rem; color: var(--pd-text); }
+.yt-error-card p { margin: 0 0 1rem; font-size: 0.84rem; line-height: 1.45; color: var(--pd-text-muted-2); }
+.yt-error-actions { display: flex; justify-content: center; gap: 0.6rem; flex-wrap: wrap; }
 .player-container.video-in-pip .video-pip-note { display: flex; position: absolute; inset: 0; z-index: 2; flex-direction: column; align-items: center;
   justify-content: center; gap: 0.8rem; color: var(--text-muted); font: 400 13px var(--pd-font-mono); }
 /* The Document Picture-in-Picture window: the player (or YouTube frame) filling it, reactions floating over it */

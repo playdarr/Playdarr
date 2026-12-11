@@ -42,11 +42,17 @@
         <div id="livetv-split" class="livetv-split" style="display:none"></div>
       </div>
 
+      <!-- YouTube livestream status bar (shown for all viewers when watching a YouTube livestream) -->
+      <div id="yt-live-bar" class="yt-live-bar" style="display:none">
+        <span id="yt-live-status" class="yt-live-status"><span class="yt-live-dot"></span> LIVE</span>
+        <button id="yt-golive-btn" class="btn-golive" type="button" style="display:none">Go live</button>
+      </div>
+
       <!-- Host: set YouTube video (YouTube rooms only) -->
       <div id="yt-controls-section" style="display:none">
         <h4 class="section-heading">YouTube Video</h4>
         <div class="sidebar-input-row">
-          <input type="text" id="yt-url-input" class="sidebar-text-input" placeholder="YouTube URL…">
+          <input type="text" id="yt-url-input" class="sidebar-text-input" placeholder="YouTube URL or livestream…">
           <button id="yt-url-btn" class="btn-sidebar-action">Set</button>
         </div>
         <div id="yt-url-error" style="color:#ff6b7a;font-size:0.78rem;margin-top:0.3rem;display:none"></div>
@@ -182,6 +188,18 @@
       </div>
       <div id="yt-player-container" style="display:none">
         <div id="yt-player"></div>
+        <!-- Shown if YouTube refuses to play/embed the video -->
+        <div id="yt-error-overlay" class="yt-error-overlay" style="display:none">
+          <div class="yt-error-card">
+            <div class="yt-error-icon">⚠️</div>
+            <h3 id="yt-error-title">YouTube playback error</h3>
+            <p id="yt-error-msg"></p>
+            <div class="yt-error-actions">
+              <button id="yt-error-retry" class="btn-create" type="button">Retry</button>
+              <a id="yt-error-open" class="btn-logout" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open on YouTube ↗</a>
+            </div>
+          </div>
+        </div>
         <!-- Shown while the YouTube player is in its Picture in Picture window -->
         <div id="yt-pip-note" class="yt-pip-note">
           <span>▶ Playing in Picture in Picture</span>

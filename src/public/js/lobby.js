@@ -105,7 +105,7 @@ function renderRooms(rooms) {
       </div>
       <div class="room-card-movie">
         ${r.roomType === 'youtube'
-          ? `<span class="room-now-playing">▶ ${r.movieTitle ? esc(r.movieTitle) : (r.youtubeVideoId ? 'YouTube' : 'No video set')}</span>`
+          ? `<span class="room-now-playing">${r.youtubeIsLive ? '🔴 ' : '▶ '}${r.movieTitle ? esc(r.movieTitle) : (r.youtubeVideoId ? 'YouTube' : 'No video set')}</span>`
           : r.roomType === 'tv'
             ? (r.hasMovie
                 ? `<span class="room-now-playing">📺 ${esc(r.movieTitle)}</span>`

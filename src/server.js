@@ -428,9 +428,11 @@ app.get('/watch/:roomId', (req, res, next) => {
   // Discord/Slack/Telegram crawlers don't have a session — intercept before requireAuth
   // and return a lightweight OG preview page so link unfurls work.
   if (embed.isCrawler(req.headers['user-agent'])) {
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-cache');
     const room = getRoom(req.params.roomId);
-    const base = `${process.env.APP_URL || ''}/watch/${req.params.roomId}`;
+    const origin = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const base = `${origin}/watch/${req.params.roomId}`;
+    console.log(`[Embed] watch crawler ua="${String(req.headers['user-agent'] || '').slice(0, 60)}" room=${req.params.roomId} found=${!!room}`);
     return (room ? embed.forRoom(room, `${base}/preview.jpg?v=${encodeURIComponent(room.movieKey || '')}`, { invite: false }) : Promise.resolve(embed.expired()))
       .then(card => res.send(embed.page(card, base)), next);
   }
@@ -486,24 +488,41 @@ app.get('/watch/:roomId/preview.jpg', async (req, res) => {
   if (!(key && await embed.sendArt(res, key))) res.status(404).send('No preview');
 });
 
+const joinHtmlTemplate    = fs.readFileSync(path.join(__dirname, 'public', 'join.html'), 'utf8');
+const waitingHtmlTemplate = fs.readFileSync(path.join(__dirname, 'public', 'waiting.html'), 'utf8');
+
+function buildInviteEmbed(req, token, room, scheduled, timeoutMs = 3000) {
+  const origin = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const base = `${origin}/join/${token}`;
+  const key = room ? room.movieKey : scheduled ? scheduled.movieKey : '';
+  const img = `${base}/preview.jpg?v=${encodeURIComponent(key || '')}`;   // new title → new URL, so caches refresh
+  const fallback = { siteName: 'Playdarr', title: room?.name || scheduled?.name || 'Playdarr', lines: ['Tap to join.'] };
+  const work = room ? embed.forRoom(room, img) : scheduled ? embed.forScheduled(scheduled, img) : Promise.resolve(embed.expired());
+  return Promise.race([
+    work,
+    new Promise(resolve => setTimeout(() => resolve(fallback), timeoutMs)),
+  ]).catch(err => {
+    console.warn('[Embed] preview failed:', err.message);
+    return fallback;
+  }).then(card => ({ card, base }));
+}
+
 // Invite link — public, no auth required
-app.get('/join/:inviteToken', (req, res) => {
-  // Prevent proxies/CDNs from caching this response — room existence is dynamic
-  res.setHeader('Cache-Control', 'no-store');
+app.get('/join/:inviteToken', async (req, res) => {
   const token = req.params.inviteToken;
   const room  = getRoomByInviteToken(token);
+  const scheduled = !room && scheduler.getByInviteToken(token);
 
   if (embed.isCrawler(req.headers['user-agent'])) {
-    const base = `${process.env.APP_URL || ''}/join/${token}`;
-    const scheduled = !room && scheduler.getByInviteToken(token);
-    const key = room ? room.movieKey : scheduled ? scheduled.movieKey : '';
-    const img = `${base}/preview.jpg?v=${encodeURIComponent(key || '')}`;   // new title → new URL, so caches refresh
-    const card = room ? embed.forRoom(room, img) : scheduled ? embed.forScheduled(scheduled, img) : Promise.resolve(embed.expired());
-    return card.then(c => res.send(embed.page(c, base)), err => {
-      console.warn('[Embed] preview failed:', err.message);
-      res.send(embed.page({ siteName: 'Playdarr', title: room?.name || scheduled?.name || 'Playdarr', lines: ['Tap to join.'] }, base));
-    });
+    // no-cache (not no-store) keeps dynamic previews fresh without telling unfurlers to skip storing the card
+    res.setHeader('Cache-Control', 'no-cache');
+    console.log(`[Embed] join crawler ua="${String(req.headers['user-agent'] || '').slice(0, 60)}" token=${token} found=${!!room} scheduled=${!!scheduled}`);
+    const { card, base } = await buildInviteEmbed(req, token, room, scheduled, 3000);
+    return res.send(embed.page(card, base));
   }
+
+  // Prevent proxies/CDNs from caching interactive join responses — room existence is dynamic
+  res.setHeader('Cache-Control', 'no-store');
   console.log(`[Join] token=${token} found=${!!room}`);
 
   if (room) {
@@ -512,11 +531,13 @@ app.get('/join/:inviteToken', (req, res) => {
       req.session.user.inviteToken = token;
       return req.session.save(() => res.redirect(`/watch/${room.id}`));
     }
-    return res.sendFile(path.join(__dirname, 'public', 'join.html'));
+    // Inject Open Graph tags into join.html too so unfurlers that use a standard browser User-Agent still get a rich embed
+    const { card, base } = await buildInviteEmbed(req, token, room, null, 800);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(embed.injectIntoHtml(joinHtmlTemplate, card, base));
   }
 
   // Check if it's a scheduled room not yet open
-  const scheduled = scheduler.getByInviteToken(token);
   if (scheduled) {
     // Pass data as query params so waiting.html can render immediately
     // without needing a separate async fetch for initial display
@@ -528,7 +549,9 @@ app.get('/join/:inviteToken', (req, res) => {
       });
       return res.redirect(`/join/${token}?${q}`);
     }
-    return res.sendFile(path.join(__dirname, 'public', 'waiting.html'));
+    const { card, base } = await buildInviteEmbed(req, token, null, scheduled, 800);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(embed.injectIntoHtml(waitingHtmlTemplate, card, base));
   }
 
   res.redirect('/?error=expired');

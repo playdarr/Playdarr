@@ -15,7 +15,7 @@ function formatInTimeZone(date, tz) {
 }
 
 const ACCENT     = '#f0a500';   // --pd-accent; Discord paints the card's edge with theme-color
-const CRAWLER_RE = /discordbot|slackbot|telegrambot|whatsapp|twitterbot|facebookexternalhit|linkedinbot|skypeuripreview|iframely|embedly|redditbot|mastodon|applebot|google-pagerenderer|vkshare/i;
+const CRAWLER_RE = /discord|slackbot|telegrambot|whatsapp|twitterbot|facebookexternalhit|facebookbot|meta-externalagent|linkedinbot|skypeuripreview|iframely|embedly|redditbot|mastodon|applebot|google-pagerenderer|vkshare|signal|matrix|synapse|bluesky|mattermost|zulip|teams|line-poker|kakaotalk/i;
 
 const isCrawler = ua => CRAWLER_RE.test(ua || '');
 
@@ -164,27 +164,50 @@ async function forScheduled(s, imageUrl, opts = {}) {
 
 const expired = () => ({ siteName: 'Playdarr', title: 'This invite has expired', lines: ['The room has closed. Ask the host for a new link.'], image: null, large: false });
 
-/** The HTML page a crawler gets. */
-function page(card, url) {
-  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function escAttr(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Open Graph & Twitter Card <meta> tags for a card. */
+function metaTags(card, url) {
   // The call to action ("Tap to join…") is kept apart from the lines so webhooks can swap in real links
-  const desc = [...card.lines, ...(card.cta ? ['', card.cta] : [])].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const desc = [...(card.lines || []), ...(card.cta ? ['', card.cta] : [])].join('\n').replace(/\n{3,}/g, '\n\n').trim();
   const tags = [
     ['property', 'og:type', 'website'],
-    ['property', 'og:site_name', card.siteName],
-    ['property', 'og:title', card.title],
+    ['property', 'og:site_name', card.siteName || 'Playdarr'],
+    ['property', 'og:title', card.title || 'Playdarr'],
     ['property', 'og:description', desc],
     ['property', 'og:url', url],
     ['name', 'theme-color', ACCENT],
     ['name', 'twitter:card', card.image && card.large ? 'summary_large_image' : 'summary'],
-    ['name', 'twitter:title', card.title],
+    ['name', 'twitter:title', card.title || 'Playdarr'],
     ['name', 'twitter:description', desc],
   ];
-  if (card.image) tags.push(['property', 'og:image', card.image], ['name', 'twitter:image', card.image]);
+  if (card.image) {
+    tags.push(
+      ['property', 'og:image', card.image],
+      ['property', 'og:image:type', 'image/jpeg'],
+      ['name', 'twitter:image', card.image]
+    );
+  }
   if (card.image && card.large) tags.push(['property', 'og:image:width', '1200'], ['property', 'og:image:height', '630']);
-  return `<!DOCTYPE html><html><head>\n<meta charset="UTF-8">\n<title>${esc(card.title)}</title>\n`
-    + tags.map(([k, n, v]) => `<meta ${k}="${n}" content="${esc(v)}">`).join('\n')
+  return tags.map(([k, n, v]) => `<meta ${k}="${n}" content="${escAttr(v)}">`).join('\n');
+}
+
+/** The lightweight HTML page a known crawler gets. */
+function page(card, url) {
+  return `<!DOCTYPE html><html><head>\n<meta charset="UTF-8">\n<title>${escAttr(card.title || 'Playdarr')}</title>\n`
+    + metaTags(card, url)
     + '\n</head><body></body></html>';
+}
+
+/** Inject Open Graph tags into a full HTML page (join.html / waiting.html) so any user-agent unfurls cleanly. */
+function injectIntoHtml(html, card, url) {
+  const tags = metaTags(card, url);
+  const withTitle = card?.title
+    ? html.replace(/<title>[^<]*<\/title>/i, `<title>${escAttr(card.title)}</title>`)
+    : html;
+  return withTitle.replace(/<\/head>/i, `${tags}\n</head>`);
 }
 
 /** Stream a 1200×630 crop of an item's artwork. Resolves false if there is none (caller sends 404). */
@@ -195,6 +218,7 @@ async function sendArt(res, ratingKey) {
     if (!art?.stream) return false;
     res.setHeader('Content-Type', art.contentType || 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     art.stream.on('error', () => { if (!res.headersSent) res.status(404).end(); else res.end(); });
     art.stream.pipe(res);
     return true;
@@ -203,4 +227,4 @@ async function sendArt(res, ratingKey) {
   }
 }
 
-module.exports = { isCrawler, clip, forRoom, forScheduled, expired, page, sendArt };
+module.exports = { isCrawler, clip, forRoom, forScheduled, expired, metaTags, page, injectIntoHtml, sendArt };

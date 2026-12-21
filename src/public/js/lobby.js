@@ -271,6 +271,11 @@ async function loadLiveNow() {
 
 // ── Create room ────────────────────────────────────────────
 let selectedRoomType = 'movie';
+// Movie/TV rooms pick their title in a second step, so the button reads "Next"
+const syncCreateLabel = () => {
+  document.getElementById('confirm-create').textContent =
+    selectedRoomType === 'movie' || selectedRoomType === 'tv' ? 'Next →' : 'Create';
+};
 
 document.querySelectorAll('.btn-room-type').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -278,6 +283,7 @@ document.querySelectorAll('.btn-room-type').forEach(btn => {
     document.querySelectorAll('.btn-room-type').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById('yt-url-row').style.display = selectedRoomType === 'youtube' ? 'block' : 'none';
+    syncCreateLabel();
     if (selectedRoomType === 'youtube') setTimeout(() => document.getElementById('yt-url-create').focus(), 30);
     else setTimeout(() => document.getElementById('room-name-input').focus(), 30);
   });
@@ -297,6 +303,7 @@ document.getElementById('create-room-btn').addEventListener('click', () => {
   document.getElementById('yt-url-create').value = '';
   document.getElementById('yt-url-create-error').style.display = 'none';
   document.getElementById('yt-url-row').style.display = 'none';
+  syncCreateLabel();
   document.getElementById('create-modal').style.display = 'flex';
   setTimeout(() => document.getElementById('room-name-input').focus(), 50);
 });
@@ -326,9 +333,210 @@ function createRoom() {
     errEl.style.display = 'none';
     document.getElementById('create-modal').style.display = 'none';
     socket.emit('create-room', { name, roomType: 'youtube', youtubeUrl });
+  } else if (selectedRoomType === 'movie' || selectedRoomType === 'tv') {
+    // Pick the title first; the room is created already loaded with it (same preload path as "recently added")
+    document.getElementById('create-modal').style.display = 'none';
+    openCreatePicker(selectedRoomType, name);
   } else {
     document.getElementById('create-modal').style.display = 'none';
     socket.emit('create-room', { name, roomType: selectedRoomType });
+  }
+}
+
+// ── Create room, step 2: choose the movie / episode ────────
+let cpType = 'movie';
+let cpName = '';
+let cpShowKey = null, cpShowTitle = null, cpSeasonKey = null;
+let cpCreating = false;
+let cpMovieTimer = null, cpShowTimer = null;
+const cpModal = () => document.getElementById('create-pick-modal');
+
+function openCreatePicker(type, name) {
+  cpType = type; cpName = name; cpCreating = false;
+  cpShowKey = cpShowTitle = cpSeasonKey = null;
+  cpModal().style.display = 'flex';
+  if (type === 'movie') {
+    cpView('movies');
+    loadCpMovies();
+    setTimeout(() => document.getElementById('cp-search-input').focus(), 50);
+  } else {
+    cpView('shows');
+    loadCpShows();
+    setTimeout(() => document.getElementById('cp-show-search-input').focus(), 50);
+  }
+}
+
+function cpView(view) {
+  for (const v of ['movies', 'shows', 'seasons', 'episodes']) {
+    document.getElementById('cp-' + v).style.display = v === view ? '' : 'none';
+  }
+  document.getElementById('create-pick-title').textContent =
+    view === 'movies' ? 'Choose a Movie' : view === 'shows' ? 'Choose a Show' : (cpShowTitle || 'Choose an Episode');
+}
+
+function closeCreatePicker() { cpModal().style.display = 'none'; }
+
+function cpCreate(preload) {
+  if (cpCreating) return;
+  cpCreating = true;
+  const title = document.getElementById('create-pick-title');
+  title.textContent = 'Creating room…';
+  socket.emit('create-room', preload
+    ? { name: cpName, preload }
+    : { name: cpName, roomType: cpType });   // 'room-created' sends us to the room
+}
+
+document.getElementById('create-pick-back').addEventListener('click', () => {
+  if (cpCreating) return;
+  if (cpType === 'tv' && cpSeasonKey) { cpSeasonKey = null; cpView('seasons'); loadCpSeasons(cpShowKey); return; }
+  if (cpType === 'tv' && cpShowKey)   { cpShowKey = null; cpView('shows'); loadCpShows(); return; }
+  closeCreatePicker();
+  document.getElementById('create-modal').style.display = 'flex';   // back to type + name
+});
+document.getElementById('close-create-pick').addEventListener('click', closeCreatePicker);
+document.getElementById('create-pick-skip').addEventListener('click', () => cpCreate(null));
+cpModal().addEventListener('click', e => { if (e.target === cpModal()) closeCreatePicker(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && cpModal().style.display !== 'none') closeCreatePicker();
+});
+socket.on('error-msg', () => {   // creation refused (e.g. room type off) — let them pick again
+  if (!cpCreating) return;
+  cpCreating = false;
+  cpView(cpType === 'movie' ? 'movies' : cpSeasonKey ? 'episodes' : cpShowKey ? 'seasons' : 'shows');
+});
+
+async function loadCpMovies() {
+  const grid = document.getElementById('cp-movies-grid');
+  grid.innerHTML = '<div class="loading">Loading movies…</div>';
+  const params = new URLSearchParams();
+  const search = document.getElementById('cp-search-input').value.trim();
+  const genre  = document.getElementById('cp-genre-select').value;
+  const sort   = document.getElementById('cp-sort-select').value;
+  if (search) params.set('search', search);
+  if (genre)  params.set('genre', genre);
+  if (sort)   params.set('sort', sort);
+  try {
+    const { movies, genres, error } = await fetch(`/api/movies?${params}`).then(r => r.json());
+    if (error) throw new Error(error);
+    const sel = document.getElementById('cp-genre-select');
+    const cur = sel.value;
+    if (genres?.length) {
+      sel.innerHTML = '<option value="">All genres</option>' +
+        genres.map(g => `<option value="${esc(g)}"${g === cur ? ' selected' : ''}>${esc(g)}</option>`).join('');
+    }
+    document.getElementById('cp-movie-count').textContent =
+      movies.length ? `${movies.length} movie${movies.length !== 1 ? 's' : ''}` : '';
+    if (!movies.length) { grid.innerHTML = '<div class="loading">No movies found.</div>'; return; }
+    grid.innerHTML = movies.map(m => `
+      <div class="movie-card" data-key="${esc(m.ratingKey)}">
+        ${m.thumb
+          ? `<img class="movie-poster" src="${esc(m.thumb)}" alt="${esc(m.title)}" loading="lazy">`
+          : `<div class="movie-poster-placeholder">🎬</div>`}
+        <div class="movie-info">
+          <h3 title="${esc(m.title)}">${esc(m.title)}</h3>
+          <span>${m.year || ''}${m.year && m.rating ? ' · ' : ''}${m.rating ? '★ ' + Number(m.rating).toFixed(1) : ''}</span>
+        </div>
+      </div>`).join('');
+    grid.querySelectorAll('.movie-card').forEach(card => {
+      card.addEventListener('click', () => cpCreate({ kind: 'movie', ratingKey: card.dataset.key }));
+    });
+  } catch (err) {
+    grid.innerHTML = `<div class="loading">Error: ${esc(err.message)}</div>`;
+  }
+}
+document.getElementById('cp-search-input').addEventListener('input', () => {
+  clearTimeout(cpMovieTimer); cpMovieTimer = setTimeout(loadCpMovies, 300);
+});
+document.getElementById('cp-genre-select').addEventListener('change', loadCpMovies);
+document.getElementById('cp-sort-select').addEventListener('change', loadCpMovies);
+
+async function loadCpShows() {
+  const grid = document.getElementById('cp-shows-grid');
+  grid.innerHTML = '<div class="loading">Loading shows…</div>';
+  const params = new URLSearchParams();
+  const search = document.getElementById('cp-show-search-input').value.trim();
+  if (search) params.set('search', search);
+  try {
+    const { shows, error } = await fetch(`/api/shows?${params}`).then(r => r.json());
+    if (error) throw new Error(error);
+    document.getElementById('cp-show-count').textContent =
+      shows.length ? `${shows.length} show${shows.length !== 1 ? 's' : ''}` : '';
+    if (!shows.length) { grid.innerHTML = '<div class="loading">No shows found.</div>'; return; }
+    grid.innerHTML = shows.map(s => `
+      <div class="movie-card" data-key="${esc(s.ratingKey)}" data-title="${esc(s.title)}">
+        ${s.thumb
+          ? `<img class="movie-poster" src="${esc(s.thumb)}" alt="${esc(s.title)}" loading="lazy">`
+          : `<div class="movie-poster-placeholder">📺</div>`}
+        <div class="movie-info">
+          <h3 title="${esc(s.title)}">${esc(s.title)}</h3>
+          <span>${s.year || ''}${s.year && s.leafCount ? ' · ' : ''}${s.leafCount ? s.leafCount + ' ep' : ''}</span>
+        </div>
+      </div>`).join('');
+    grid.querySelectorAll('.movie-card').forEach(card => {
+      card.addEventListener('click', () => {
+        cpShowKey = card.dataset.key; cpShowTitle = card.dataset.title;
+        cpView('seasons'); loadCpSeasons(cpShowKey);
+      });
+    });
+  } catch (err) {
+    grid.innerHTML = `<div class="loading">Error: ${esc(err.message)}</div>`;
+  }
+}
+document.getElementById('cp-show-search-input').addEventListener('input', () => {
+  clearTimeout(cpShowTimer); cpShowTimer = setTimeout(loadCpShows, 300);
+});
+
+async function loadCpSeasons(showKey) {
+  const list = document.getElementById('cp-seasons-list');
+  list.innerHTML = '<div class="loading">Loading seasons…</div>';
+  try {
+    const { seasons, error } = await fetch(`/api/shows/${encodeURIComponent(showKey)}/seasons`).then(r => r.json());
+    if (error) throw new Error(error);
+    if (!seasons.length) { list.innerHTML = '<div class="loading">No seasons found.</div>'; return; }
+    list.innerHTML = seasons.map(s => `
+      <div class="episode-item" data-key="${esc(s.ratingKey)}">
+        ${s.thumb ? `<img class="episode-thumb" src="${esc(s.thumb)}" alt="">` : '<div class="episode-thumb-placeholder">📺</div>'}
+        <div class="episode-info">
+          <span class="episode-title">${esc(s.title)}</span>
+          <span class="episode-meta">${s.leafCount ? s.leafCount + ' episodes' : ''}</span>
+        </div>
+      </div>`).join('');
+    list.querySelectorAll('.episode-item').forEach(item => {
+      item.addEventListener('click', () => {
+        cpSeasonKey = item.dataset.key;
+        cpView('episodes'); loadCpEpisodes(cpSeasonKey);
+      });
+    });
+  } catch (err) {
+    list.innerHTML = `<div class="loading">Error: ${esc(err.message)}</div>`;
+  }
+}
+
+async function loadCpEpisodes(seasonKey) {
+  const list = document.getElementById('cp-episodes-list');
+  list.innerHTML = '<div class="loading">Loading episodes…</div>';
+  try {
+    const { episodes, error } = await fetch(`/api/shows/${encodeURIComponent(seasonKey)}/episodes`).then(r => r.json());
+    if (error) throw new Error(error);
+    if (!episodes.length) { list.innerHTML = '<div class="loading">No episodes found.</div>'; return; }
+    list.innerHTML = episodes.map(e => {
+      const epNum = e.parentIndex != null && e.index != null
+        ? `S${String(e.parentIndex).padStart(2, '0')}E${String(e.index).padStart(2, '0')} · ` : '';
+      const dur = e.duration ? Math.round(e.duration / 60000) + ' min' : '';
+      return `
+        <div class="episode-item" data-key="${esc(e.ratingKey)}">
+          ${e.thumb ? `<img class="episode-thumb" src="${esc(e.thumb)}" alt="">` : '<div class="episode-thumb-placeholder">📺</div>'}
+          <div class="episode-info">
+            <span class="episode-title">${epNum}${esc(e.title)}</span>
+            <span class="episode-meta">${dur}</span>
+          </div>
+        </div>`;
+    }).join('');
+    list.querySelectorAll('.episode-item').forEach(item => {
+      item.addEventListener('click', () => cpCreate({ kind: 'tv', ratingKey: item.dataset.key }));
+    });
+  } catch (err) {
+    list.innerHTML = `<div class="loading">Error: ${esc(err.message)}</div>`;
   }
 }
 
@@ -661,6 +869,7 @@ fetch('/api/config').then(r => r.json()).then(({ enabledRoomTypes }) => {
   if (first && !document.querySelector('.btn-room-type.active:not([style*="none"])')) {
     document.querySelectorAll('.btn-room-type').forEach(b => b.classList.remove('active'));
     selectedRoomType = first.dataset.type;
+    syncCreateLabel();
     first.classList.add('active');
   }
 }).catch(() => {});
